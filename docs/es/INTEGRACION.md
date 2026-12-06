@@ -1,7 +1,8 @@
 # Integración de las tareas de Marcelo
 
-Para la defensa, **Ejecutar rápido** confirma lotes de micropasos y **1 instrucción**
-continúa hasta el límite de instrucción, HALT o la espera del teclado.
+Para la defensa, **Siguiente instrucción** avanza hasta el límite de instrucción,
+HALT o la espera del teclado. El modo continuo repite ese avance con una pausa
+configurable.
 La [CPU visual](MANUAL.md) anima emisores, receptores y valores a partir
 de cada evento confirmado por el motor.
 

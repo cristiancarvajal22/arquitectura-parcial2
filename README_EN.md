@@ -8,8 +8,8 @@ An 8-bit computer simulator built with Google Sheets and Apps Script. The CPU ex
 
 1. Open the team spreadsheet and choose **Simulador P2 → Abrir CPU visual**.
 2. Select **Aritmética**, **Eco** or **Accesos dispersos**, and click **Cargar programa**.
-3. Use **Ejecutar rápido** to run bounded batches, **Ver recorrido** to replay the bus activity, or **1 instrucción** to complete one instruction. **1 micropaso** remains available for signal-level explanations.
-4. Add your own assembly source through the **Editor** tab and catalog. The [user and installation manual](docs/en/MANUAL.md) covers creating, opening, editing, deleting and running saved programs.
+3. Select **Siguiente instrucción** to complete one instruction and see its transfers. **Continuo por instrucciones** repeats the same sequence with a configurable pause.
+4. Edit and save assembly programs directly in the CPU view. You can prepare a multiplication with two numbers and send custom keyboard input in the same view. The [user and installation manual](docs/en/MANUAL.md) covers the catalog and illuminated control word.
 
 ## Technical documentation
 

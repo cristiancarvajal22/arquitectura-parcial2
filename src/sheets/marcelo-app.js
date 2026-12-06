@@ -43,7 +43,9 @@ function P2_Change(action,payload){
     }else throw new Error('INVALID_ACTION');
     store.save(record);
   }finally{lock.releaseLock();}
-  P2_AppendEvents(result.events,record.epoch);P2_Render(record.state);return record;
+  P2_AppendEvents(result.events,record.epoch);P2_Render(record.state,result.events);
+  record.flow=P2_FlowFrames(result.events);
+  return record;
 }
 function P2_Dispatch(request){
   var output=P2_Clock().dispatch(request);
@@ -70,7 +72,7 @@ function P2_WithCatalog(action) {
 function P2_CatalogList(){
   return P2_WithCatalog(function(sheet,entries){
     return entries.filter(function(row){return row[0]&&row[1];}).map(function(row){
-      return {id:String(row[0]),name:String(row[1]),editable:String(row[0]).indexOf('user:')===0};
+      return {id:String(row[0]),name:String(row[1]),editable:true};
     });
   });
 }
@@ -91,18 +93,20 @@ function P2_CheckSource(source){
   if(!result.instructions.length)return {ok:false,message:'El programa está vacío.'};
   return {ok:true,message:'Fuente válida: '+result.bytes.length+' bytes.'};
 }
-function P2_VerifyEditor(){return P2_CheckSource(P2_ReadEditor());}
-function P2_SaveEditor(name,editingId){
+function P2_VerifyEditor(source){return P2_CheckSource(source===undefined?P2_ReadEditor():source);}
+function P2_SaveEditor(name,editingId,source){
   name=typeof name==='string'?name.trim():'';
   if(!name||name.length>70||/[\r\n]/.test(name))throw new Error('Escribe un nombre de hasta 70 caracteres.');
   return P2_WithCatalog(function(sheet,entries){
-    var source=P2_ReadEditor(),result=P2_CheckSource(source);
+    source=source===undefined?P2_ReadEditor():source;
+    var result=P2_CheckSource(source);
     if(!result.ok)throw new Error(result.message);
-    var id='user:'+name.toLowerCase();
+    var id=editingId||'user:'+name.toLowerCase();
     var index=entries.findIndex(function(row){return row[0]===(editingId||id);});
-    if(editingId&&(index<0||editingId.indexOf('user:')!==0))
-      throw new Error('Selecciona un programa propio para editar.');
-    if(editingId!==undefined&&id!==editingId&&entries.some(function(row){return row[0]===id;}))
+    if(editingId&&index<0)throw new Error('Selecciona un programa existente para editar.');
+    if(editingId!==undefined&&entries.some(function(row,i){
+      return (!editingId||i!==index)&&(row[0]===id||String(row[1]).toLowerCase()===name.toLowerCase());
+    }))
       throw new Error('Ya existe un programa con ese nombre.');
     var row=index<0?sheet.getLastRow()+1:index+2;
     P2_EnsureGrid(sheet,row,3);
@@ -111,7 +115,7 @@ function P2_SaveEditor(name,editingId){
   });
 }
 function P2_DeleteProgram(id){
-  if(typeof id!=='string'||id.indexOf('user:')!==0)throw new Error('Solo puedes eliminar programas propios.');
+  if(typeof id!=='string'||!id)throw new Error('Selecciona un programa para eliminar.');
   return P2_WithCatalog(function(sheet,entries){
     var index=entries.findIndex(function(row){return row[0]===id;});
     if(index<0)throw new Error('Programa no encontrado.');
@@ -121,8 +125,8 @@ function P2_DeleteProgram(id){
 }
 function P2_SelectProgram(id){P2_WriteEditor(P2_GetProgram(id));}
 function P2_LoadDemo(id,expectedRevision){var source=P2_GetProgram(id);var record=P2_Change('load',{source:source,origin:0,expectedRevision:expectedRevision});P2_WriteEditor(source);return record;}
-function P2_LoadEditor(expectedRevision){
-  return P2_Change('load',{source:P2_ReadEditor(),origin:0,expectedRevision:expectedRevision});
+function P2_LoadEditor(expectedRevision,source){
+  return P2_Change('load',{source:source===undefined?P2_ReadEditor():source,origin:0,expectedRevision:expectedRevision});
 }
 function P2_WriteEditor(source){var sheet=P2_EnsureSheet('Editor');sheet.getRange('A1').setValue('Ensamblador: una línea por celda; carga desde el panel');
   var rows=source.split('\n').map(function(line){return ["'"+line];});
@@ -219,6 +223,10 @@ function P2_OpenCpu(){
 function P2_FlowFrames(events){
   return (events||[]).filter(function(event){return event.kind!=='execution-control';}).map(function(event){
     return {cycle:event.cycle,kind:event.kind,va:event.va,pa:event.pa,lookup:event.lookup||null,
+      controlWord:event.controlWord,
+      instruction:event.kind==='cpu-fetch-decode'?(event.changes.find(function(change){
+        return change.path==='cpu.ir.decoded';
+      })||{}).after||null:null,
       signals:Object.keys(event.signals).filter(function(name){return event.signals[name];}),
       segments:event.segments.filter(function(bus){return bus.driver;})};
   });

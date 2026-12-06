@@ -17,7 +17,7 @@ The [GitHub Project board](https://github.com/users/cristiancarvajal22/projects/
 - Arithmetic ends with AX=35 and VA 300=35.
 - Echo waits for keyboard input and displays ABCDEFGH after those eight characters are sent.
 - Scattered accesses end with DX=71 and show FIFO replacement and dirty page saves.
-- In the catalog, create a separate program, open it in Editor, save an edit, run it and delete the saved entry. Built-in demos are protected from those edits.
+- In the catalog, create a separate program, open it in the editor, save an edit, run it and confirm deletion of the saved entry.
 - In the visual CPU, check PC to MAR during Fetch, MDR to IR for an instruction byte, and the memory or I/O routes with their confirmed control signals.
 
 The [English user manual](MANUAL.md) lists the installation steps and what to check in the live spreadsheet. [Recorded machine traces](../evidence/integration/demos.json) are structured data from local executions.

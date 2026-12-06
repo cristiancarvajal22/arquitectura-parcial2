@@ -1,5 +1,6 @@
 // Client recovery never resets or reloads the simulated machine.
-let record=null,running=false,pendingAction=null,runMode='fast',catalog=[],editingId=null,deleteId=null;
+let record=null,running=false,continuous=false,pendingAction=null,catalog=[],editingId=null,deleteId=null;
+let instructionFrames=[], replayUntil=0;
 let p2Flight=null,p2Ticket=0,p2RunTimer=null,p2LastReply=Date.now(),p2Problem='',p2Waiting=false,p2CatalogReady=false;
 function p2StopTimer(){clearTimeout(p2RunTimer);p2RunTimer=null;}
 function p2Label(){
@@ -15,7 +16,7 @@ function p2Label(){
   const status=document.getElementById('status');status.textContent=title;status.dataset.kind=kind;
   document.getElementById('health').textContent=s?
     'Último ciclo confirmado: '+s.clock.cycle+' · Respuesta hace '+age+' s'+
-    (s.execution.mode==='running'&&!running&&!p2Flight?' · Pulsa Ejecutar rápido para continuar.':''):
+    (s.execution.mode==='running'&&!running&&!p2Flight?' · Pulsa Siguiente instrucción para continuar.':''):
     'Consultando el estado guardado en la hoja…';
   document.getElementById('error').textContent=p2Problem;
   document.getElementById('recover').disabled=!!p2Flight;
@@ -26,7 +27,7 @@ function p2Call(method,args,onSuccess,replay){
   const flight=p2Flight={ticket,started:Date.now(),attempt:0,timer:null};
   function fail(message){
     if(!p2Flight||p2Flight.ticket!==ticket)return;
-    clearTimeout(flight.timer);p2Flight=null;running=false;p2Waiting=false;
+    clearTimeout(flight.timer);p2Flight=null;running=false;continuous=false;p2Waiting=false;
     pendingAction=null;p2StopTimer();
     p2Problem=message+' El estado se conserva. Pulsa «Recuperar estado».';
     p2Label();
@@ -62,91 +63,132 @@ function error(e){
 }
 function show(r, action){
   if(!r||!r.state){error('No se recibió un estado válido.');return;}
+  if(!record||record.epoch!==r.epoch){
+    instructionFrames=[];
+    document.getElementById('instructionStatus').textContent='';
+  }
   record=r;p2LastReply=Date.now();feedback('');
   const s=r.state;
   p2Waiting=!!(s.execution.pendingRequest&&s.execution.pendingRequest.stage==='io'&&
     s.execution.pendingRequest.consume&&s.io.keyboard.count===0);
-  const animationTime=paintWires(s,r.flow,action);
+  const stopped=['halted','error'].includes(s.execution.mode)||p2Waiting;
+  let animationTime=0;
+  if(action==='instruction'){
+    instructionFrames.push(...(r.flow||[]));
+    if(r.instructionComplete||stopped||pendingAction){
+      const decoded=instructionFrames.find(frame=>frame.instruction)?.instruction||s.cpu.ir.decoded;
+      const count=s.cpu.control.machine.sequence+(s.execution.mode==='halted'?1:0);
+      document.getElementById('instructionStatus').textContent=
+        (p2Waiting?'Instrucción en espera':r.instructionComplete?'Instrucción '+count:'Instrucción en pausa')+
+        (decoded?' · '+decoded.mnemonic:'')+' · AX='+s.cpu.registers.AX+' · PC='+s.cpu.pc;
+      animationTime=paintWires(s,instructionFrames,action);
+      instructionFrames=[];
+    }
+  }else{
+    animationTime=paintWires(s,r.flow,action);
+  }
+  replayUntil=Date.now()+animationTime;
   document.getElementById('lcd').textContent=s.ram.bytes.slice(s.io.lcd.basePa,s.io.lcd.basePa+8)
     .map(b=>b>=32&&b<=126?String.fromCharCode(b):' ').join('');
   document.getElementById('details').textContent=JSON.stringify(s.cpu.registers)+'\n'+s.clock.phase+
     '\nFIFO: '+s.mmu.fifo.join(',')+(s.mmu.fault?'\nPAGE FAULT: '+JSON.stringify(s.mmu.fault):'');
-  if(['halted','error'].includes(s.execution.mode)||p2Waiting)running=false;
+  const keyboard=s.io.keyboard;
+  const queued=Array.from({length:keyboard.count},(_,i)=>
+    String.fromCharCode(s.ram.bytes[keyboard.basePa+(keyboard.head+i)%keyboard.capacity])).join('');
+  document.getElementById('keyboardQueue').textContent='Cola '+keyboard.count+'/8'+
+    (queued?' · '+JSON.stringify(queued):' · vacía');
+  document.getElementById('kbd').maxLength=Math.max(0,keyboard.capacity-keyboard.count);
+  if(stopped){running=false;continuous=false;}
   p2StopTimer();
   if(pendingAction){
     const action=pendingAction;pendingAction=null;
     if(!['halted','error'].includes(s.execution.mode)||action==='reset')dispatch(action);
   }else if(running){
-    if(runMode==='instruction'&&r.instructionComplete)running=false;
-    else p2RunTimer=setTimeout(()=>{if(running&&!p2Flight)dispatch(runMode);},runMode==='fast'?0:animationTime);
+    if(r.instructionComplete&&!continuous)running=false;
+    else {
+      const delay=r.instructionComplete?animationTime+Number(document.getElementById('pace').value):0;
+      p2RunTimer=setTimeout(()=>{if(running&&!p2Flight)dispatch('instruction');},delay);
+    }
   }
   p2Label();p2EnsureCatalog();
 }
 function dispatch(action){
   if(p2Flight||!record)return;
+  if(['step','instruction','pause'].includes(action)&&['halted','error'].includes(record.state.execution.mode))return;
+  if(['step','instruction'].includes(action)&&p2Waiting){feedback('Envía texto al teclado para continuar.');return;}
   if((action==='step'||action==='instruction')&&record.state.execution.mode==='running'){
     pendingAction=action;running=false;dispatch('pause');return;
   }
-  if(action==='step'){running=false;p2StopTimer();}
-  if(action==='instruction'){running=true;runMode=action;}
+  if(action==='step'){running=false;continuous=false;p2StopTimer();}
+  if(action==='instruction')running=true;
   if(['step','run','fast','instruction'].includes(action)&&!record.state.program.starts.length){
     running=false;feedback('Carga un programa antes de ejecutar.');p2Label();return;
   }
-  const request={action,epoch:record.epoch,sequence:record.sequence+1,expectedRevision:record.state.revision,limit:action==='fast'?64:8};
+  const request={action,epoch:record.epoch,sequence:record.sequence+1,expectedRevision:record.state.revision};
   p2Call('P2_Dispatch',[request],r=>show(r,action),true);
 }
-function startInstruction(){if(!running)dispatch('instruction');}
-function startRun(mode){
-  if(p2Flight||!record)return;
-  if(record.state.execution.mode==='halted'){p2Label();return;}
-  running=true;runMode=mode||'fast';p2Waiting=false;p2StopTimer();dispatch(runMode);
+function startInstruction(){
+  if(running||Date.now()<replayUntil)return;
+  continuous=false;
+  dispatch('instruction');
 }
-function pause(){running=false;p2StopTimer();if(p2Flight){pendingAction='pause';return;}dispatch('pause');}
-function reset(){running=false;p2StopTimer();if(p2Flight){pendingAction='reset';return;}dispatch('reset');}
+function startRun(){
+  if(p2Flight||!record||running||Date.now()<replayUntil)return;
+  continuous=true;dispatch('instruction');
+}
+function pause(){
+  running=false;continuous=false;p2StopTimer();stopFlowReplay();
+  if(p2Flight){pendingAction='pause';return;}
+  if(record?.state.execution.mode==='running')dispatch('pause');
+}
+function reset(){running=false;continuous=false;p2StopTimer();if(p2Flight){pendingAction='reset';return;}dispatch('reset');}
 function recoverState(){
   if(p2Flight)return;
-  running=false;p2Waiting=false;p2CatalogReady=false;pendingAction=null;p2StopTimer();
+  running=false;continuous=false;p2Waiting=false;p2CatalogReady=false;pendingAction=null;p2StopTimer();
   p2Call('P2_Read',[],r=>{
     if(r.state.execution.mode==='running')pendingAction='pause';show(r);
   },true);
 }
-function change(action,payload){
+function change(action,payload,onSuccess){
   if(p2Flight||!record)return;
-  running=false;p2StopTimer();
+  running=false;continuous=false;p2StopTimer();
   payload.expectedRevision=record.state.revision;
-  p2Call('P2_Change',[action,payload],show,false);
+  p2Call('P2_Change',[action,payload],r=>{show(r);if(onSuccess)onSuccess();},false);
 }
 function loadDemo(){
   if(p2Flight||!record)return;
   if(!document.getElementById('demo').value){feedback('Selecciona un programa.');return;}
-  running=false;p2StopTimer();pendingAction=null;
+  running=false;continuous=false;p2StopTimer();pendingAction=null;
   p2Call('P2_LoadDemo',[document.getElementById('demo').value,record.state.revision],r=>{
     const item=catalog.find(entry=>entry.id===document.getElementById('demo').value);
     editingId=item?.editable?item.id:null;
     document.getElementById('programName').value=item?.editable?item.name:'';
+    document.getElementById('source').value=r.state.program.source;
     catalogSelection();
     show(r);
   },false);
 }
 function loadEditor(){
   if(p2Flight||!record)return;
-  running=false;p2StopTimer();pendingAction=null;
-  p2Call('P2_LoadEditor',[record.state.revision],show,false);
+  running=false;continuous=false;p2StopTimer();pendingAction=null;
+  p2Call('P2_LoadEditor',[record.state.revision,editorSource()],show,false);
 }
+function editorSource(){return document.getElementById('source').value;}
 function selectProgram(){
   if(p2Flight||running)return;
   const item=catalog.find(entry=>entry.id===document.getElementById('demo').value);
   if(!item)return;
-  p2Call('P2_SelectProgram',[item.id],()=>{
+  p2Call('P2_GetProgram',[item.id],source=>{
     editingId=item.editable?item.id:null;
     document.getElementById('programName').value=item.editable?item.name:'';
     catalogSelection();
-    feedback('Fuente copiada a la pestaña Editor. Edita desde A2.');
+    document.getElementById('source').value=source;
+    feedback('Programa abierto en el editor.');
   },false);
 }
 function verifyEditor(){
   if(p2Flight||running)return;
-  p2Call('P2_VerifyEditor',[],r=>feedback(r.message),false);
+  p2Call('P2_VerifyEditor',[editorSource()],r=>feedback(r.message),false);
 }
 function newProgram(){
   if(p2Flight||running)return;
@@ -154,11 +196,28 @@ function newProgram(){
   const name=document.getElementById('programName');
   name.value='';name.focus();
   catalogSelection();
-  feedback('Escribe código en la pestaña Editor desde A2. Luego usa Guardar nuevo.');
+  document.getElementById('source').value='';
+  feedback('Escribe el código y pulsa Guardar nuevo.');
+}
+function prepareMultiply(){
+  if(p2Flight||running)return;
+  const a=document.getElementById('factorA').valueAsNumber;
+  const b=document.getElementById('factorB').valueAsNumber;
+  if(![a,b].every(value=>Number.isInteger(value)&&value>=0&&value<=255)){
+    feedback('Escribe dos enteros entre 0 y 255.');return;
+  }
+  editingId=null;
+  catalogSelection();
+  document.getElementById('programName').value='Multiplicación '+a+' × '+b;
+  document.getElementById('source').value=[
+    'MOV AX, 0','MOV BX, '+a,'MOV CX, '+b,'MOV DX, 0','CMP CX, 0','JZ done',
+    'loop: ADD AX, BX','INC DX','DEC CX','CMP CX, 0','JNZ loop','done: STORE [300], AX','HALT'
+  ].join('\n');
+  feedback('Resultado esperado en AX: '+(a*b%256)+' · Pulsa Cargar Editor o Guardar nuevo.');
 }
 function saveEditor(update){
   if(p2Flight||running||update&&!editingId)return;
-  p2Call('P2_SaveEditor',[document.getElementById('programName').value,update?editingId:null],id=>{
+  p2Call('P2_SaveEditor',[document.getElementById('programName').value,update?editingId:null,editorSource()],id=>{
     editingId=id;
     feedback('Guardado en el catálogo.');
     refreshCatalog(id);
@@ -187,7 +246,15 @@ function confirmDelete(){
   },false);
 }
 function feedback(message){document.getElementById('feedback').textContent=message;}
-function typeText(){change('type',{text:document.getElementById('kbd').value});}
+function typeText(){
+  const input=document.getElementById('kbd'), text=input.value;
+  if(!text||!record)return;
+  const free=record.state.io.keyboard.capacity-record.state.io.keyboard.count;
+  if(text.length>free||/[^\x20-\x7e]/.test(text)){
+    feedback('Usa hasta '+free+' caracteres ASCII imprimibles.');return;
+  }
+  change('type',{text},()=>{input.value='';feedback('Entrada enviada. Pulsa Siguiente instrucción para avanzar.');});
+}
 function editRam(){
   const pa=document.getElementById('pa').valueAsNumber,value=document.getElementById('byte').valueAsNumber;
   if(!Number.isInteger(pa)||!Number.isInteger(value)){feedback('Escribe una dirección y un byte enteros.');return;}

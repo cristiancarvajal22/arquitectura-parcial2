@@ -17,6 +17,17 @@ const flowBoard = document.getElementById('board');
 const flowCanvas = document.getElementById('wires');
 const flowContext = flowCanvas.getContext('2d');
 let flowAnimation, flowTimer, flowFrame;
+const wordBits=document.getElementById('wordBits');
+const bitCells=flowSignalOrder.map((signal,index)=>{
+  const cell=document.createElement('span'), digit=document.createElement('b'), label=document.createElement('small');
+  cell.className='bit';
+  cell.title='Bit '+index+' · '+signal;
+  label.textContent=signal;
+  digit.textContent='0';
+  cell.append(digit,label);
+  return cell;
+});
+wordBits.append(...bitCells.slice().reverse());
 
 for(const [group, names] of Object.entries(flowGroups)){
   for(const name of names){
@@ -54,6 +65,14 @@ function flowDraw(frame, duration){
   cancelAnimationFrame(flowAnimation);
   flowFrame=frame;
   const active = Object.fromEntries(frame.segments.map(bus=>[bus.name,bus]));
+  const word=frame.controlWord;
+  document.getElementById('wordValue').textContent=typeof word==='number'?flowHex(word,40):'—';
+  const activeSignals=new Set(frame.signals);
+  bitCells.forEach((cell,index)=>{
+    const enabled=activeSignals.has(flowSignalOrder[index]);
+    cell.classList.toggle('on',enabled);
+    cell.firstElementChild.textContent=typeof word==='number'?(enabled?'1':'0'):'—';
+  });
   for(const node of Object.values(flowNodes))node.classList.remove('tx','rx');
   for(const [name,rail] of Object.entries(flowLines)){
     const bus=active[name];
@@ -65,13 +84,13 @@ function flowDraw(frame, duration){
   }
   const phase=flowPhase(frame.kind)||frame.cpuPhase;
   for(const item of document.querySelectorAll('[data-phase]'))item.classList.toggle('active',item.dataset.phase===phase);
-  document.getElementById('frame').textContent='Ciclo '+frame.cycle+' · '+frame.kind+
+  document.getElementById('frame').textContent='Ciclo '+frame.cycle+' · '+(frame.instruction?frame.instruction.mnemonic:frame.kind)+
     (frame.lookup?' · '+frame.lookup.level.toUpperCase()+' '+frame.lookup.outcome.toUpperCase():'');
   const transfers=frame.segments.filter(bus=>bus.driver!=='UC').map(bus=>
     bus.driver+(bus.receivers.length?' → '+bus.receivers.join(', '):' · conduce')+' · '+flowHex(bus.value,bus.widthBits));
   document.getElementById('paths').textContent=[
     transfers.join('     '),
-    frame.va!=null?'VA '+flowHex(frame.va,9)+(frame.pa!=null?' · PA '+flowHex(frame.pa,8):''):'',
+    [frame.va!=null?'VA '+flowHex(frame.va,9):'',frame.pa!=null?'PA '+flowHex(frame.pa,8):''].filter(Boolean).join(' · '),
     frame.signals.length?frame.signals.join(' · '):''
   ].filter(Boolean).join('\n');
   if(!flowContext)return;
@@ -130,6 +149,24 @@ function flowDraw(frame, duration){
   draw(start);
 }
 window.addEventListener('resize',()=>flowDraw(flowFrame,0));
+function stopFlowReplay(){clearTimeout(flowTimer);}
+
+function instructionHighlights(queue){
+  const phases=['fetch','decode','execute','store'];
+  const selected=new Map();
+  for(const frame of queue){
+    const phase=frame.cpuPhase;
+    const transfers=frame.segments.filter(bus=>bus.driver!=='UC'&&bus.receivers.length);
+    let score=transfers.length?2:0;
+    if(phase==='fetch'&&transfers.some(bus=>bus.driver==='PC'&&bus.receivers.includes('MAR')))score=5;
+    if(phase==='decode'&&frame.instruction)score=5;
+    if(phase==='execute'&&/evaluate-alu|memory-io|emit|page-fault/.test(frame.kind))score=4;
+    if(phase==='store'&&transfers.length)score=5;
+    if(!selected.has(phase)||score>selected.get(phase).score)selected.set(phase,{frame,score});
+  }
+  const highlights=phases.map(phase=>selected.get(phase)?.frame).filter(Boolean);
+  return highlights.length?highlights.sort((a,b)=>a.cycle-b.cycle):queue.slice(-1);
+}
 
 function paintWires(state, frames, speed){
   clearTimeout(flowTimer);
@@ -161,8 +198,8 @@ function paintWires(state, frames, speed){
     phase=flowPhase(frame.kind)||phase;
     return {...frame,cpuPhase:phase||cpu.control.machine.phase};
   });
-  const animated=queue;
-  const interval=speed==='run'?150:speed==='instruction'?Math.min(170,Math.max(22,Math.floor(1300/animated.length))):240;
+  const animated=speed==='instruction'?instructionHighlights(queue):queue;
+  const interval=speed==='instruction'?350:240;
   let index=0;
   function play(){
     flowDraw(animated[index++],Math.max(15,interval-10));

@@ -18,7 +18,7 @@ Responsable: Marcelo · tarea #38.
 El motor permanece bloqueado si el perfil tiene estado `proposal`. La activación selecciona explícitamente el perfil `team-integration-40-v1`; no modifica los ejemplos históricos del contrato.
 
 ## Cargar y ejecutar
-Abre **Simulador P2 → Abrir CPU visual**. La vista ampliada se abre sobre la pestaña **CPU**. **Ejecutar rápido** avanza hasta 64 micropasos por petición y actualiza los paneles una vez por lote. **Ver recorrido** reproduce los eventos confirmados en orden. **1 instrucción** avanza hasta la siguiente instrucción, espera al teclado o se detiene en HALT. **1 micropaso** muestra una operación de hardware. **Pausar** detiene el avance al terminar la petición actual. **Reiniciar** limpia el programa, la RAM, Swap, cachés, métricas y cola, y conserva el perfil.
+Abre **Simulador P2 → Abrir CPU visual**. Pulsa **Siguiente instrucción** para avanzar hasta el siguiente límite de instrucción, HALT o espera de teclado. La animación presenta los eventos representativos de la instrucción y enciende los bits reales de la micropalabra. **Continuo por instrucciones** repite ese avance con una pausa de 0,5, 1 o 2 segundos. En **Configuración y memoria** puedes avanzar un micropaso, reiniciar o recuperar la conexión.
 
 Selecciona una demo y pulsa **Cargar programa**. El cargador valida el código completo, conserva el mapa entre líneas y direcciones, y rechaza código en la página de E/S o saltos a direcciones que no inician una instrucción.
 
@@ -30,7 +30,7 @@ Selecciona una demo y pulsa **Cargar programa**. El cargador valida el código c
 | Eco | Cargar; escribir ABCDEFGH y enviar al teclado; ejecutar | LCD=ABCDEFGH; cola vacía; cursor 0 |
 | Accesos dispersos | Cargar y ejecutar | DX=71; fallos de página, FIFO y guardados de víctimas Dirty visibles |
 
-En Eco, ejecutar con la cola vacía deja pendiente la misma instrucción IN. Envía caracteres y continúa con **Ejecutar rápido** o **Ver recorrido**. Una cola llena rechaza una entrada que no cabe sin aceptar una parte oculta.
+En Eco, ejecutar con la cola vacía deja pendiente la misma instrucción IN. Envía caracteres y continúa con **Siguiente instrucción** o **Continuo por instrucciones**. Una cola llena rechaza una entrada que no cabe sin aceptar una parte oculta.
 
 ## Leer los paneles
 
@@ -57,12 +57,16 @@ La hoja es una vista. Editar sus celdas de RAM o MMU no modifica el estado persi
 
 Este mapa coincide con RAM, teclado, ensamblador y caché L2 del equipo. Los ejemplos antiguos que usaban PA 240/248 son ilustrativos, no el perfil de integración.
 
-## Administrar programas propios
-1. Pulsa **Nuevo** y escribe un nombre. En **Editor**, introduce una línea ASM por celda desde A2. **Verificar Editor** indica el tamaño en bytes o el error por línea.
-2. Pulsa **Guardar nuevo** para agregarlo al catálogo. Selecciona un programa guardado y usa **Abrir en Editor** para consultarlo o editarlo. Pulsa **Guardar cambios** al modificar su fuente o nombre.
-3. Pulsa **Cargar programa** y elige un modo de ejecución. Para quitar un programa guardado, elige **Eliminar** y confirma. Las demos originales están protegidas.
+## Administrar programas
+1. Pulsa **Nuevo** y escribe el nombre y el código ASM en el panel. **Verificar Editor** muestra el tamaño en bytes o los errores por línea.
+2. Usa **Guardar nuevo** para crear una entrada. Selecciona un programa, pulsa **Abrir en Editor** y usa **Guardar cambios** para persistir la edición.
+3. **Cargar Editor** ensambla el borrador y **Cargar programa** ensambla la versión guardada. Ejecuta por instrucción o en continuo. Para borrar una entrada, usa **Eliminar** y confirma.
 
-En el diagrama, dorado indica el buffer emisor, cian el receptor y verde ambas funciones. Un pulso recorre el segmento de bus correspondiente. La vista muestra el valor transferido, las señales activas, la dirección y el acierto o fallo de caché. **Traza** conserva cada evento confirmado, incluidos los que solo se reproducen en el modo visual.
+Para cambiar 7 × 5 por 8 × 4, escribe 8 y 4 en **Multiplicación editable**, pulsa **Preparar código** y luego **Cargar Editor**. Al finalizar, AX vale 32. En una CPU de 8 bits, los resultados mayores que 255 se muestran módulo 256. Puedes guardar la variante como programa nuevo.
+
+En Eco, escribe hasta ocho caracteres ASCII, por ejemplo HOLA1234. Pulsa **Enviar** y avanza. La cola muestra los caracteres pendientes y el LCD muestra los emitidos.
+
+El diagrama distingue emisores y receptores por color y anima los recorridos confirmados. La cuadrícula muestra los 40 bits de la micropalabra, con los activos iluminados. **Traza** conserva todos los micropasos confirmados.
 
 ## Pruebas y límites de la evidencia
 

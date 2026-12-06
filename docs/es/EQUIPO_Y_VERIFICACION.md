@@ -17,7 +17,7 @@ El [tablero de GitHub Project](https://github.com/users/cristiancarvajal22/proje
 - Aritmética termina con AX=35 y VA 300=35.
 - Eco espera al teclado y muestra ABCDEFGH al enviar esos ocho caracteres.
 - Accesos dispersos termina con DX=71 y muestra reemplazos FIFO y guardado de páginas modificadas.
-- En el catálogo, crea un programa propio, ábrelo en Editor, guarda una edición, ejecútalo y elimina la entrada. Las demos originales están protegidas contra esos cambios.
+- En el catálogo, crea un programa, ábrelo en el editor, guarda una edición, ejecútalo y confirma la eliminación de la entrada.
 - En la CPU visual, comprueba PC hacia MAR durante Fetch, MDR hacia IR para un byte de instrucción y los recorridos de memoria o E/S con sus señales confirmadas.
 
 El [manual](MANUAL.md) incluye la instalación y lo que se debe comprobar en la hoja en vivo. Las [trazas del motor](../evidence/integration/demos.json) son datos estructurados de ejecuciones locales.

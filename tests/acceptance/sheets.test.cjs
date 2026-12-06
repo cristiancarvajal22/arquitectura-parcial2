@@ -112,23 +112,29 @@ test('fast execution and instruction stepping use the same committed bus events'
  assert.equal(record.state.cpu.control.machine.sequence,1);
  assert.ok(record.state.clock.cycle>cycle+8);
  assert.ok(frames.some(frame=>frame.segments.some(bus=>bus.driver==='PC'&&bus.receivers.includes('MAR'))));
+ assert.equal(frames.find(frame=>frame.instruction).instruction.mnemonic,'MOV');
+ const fetch=frames.find(frame=>frame.segments.some(bus=>bus.driver==='PC'));
+ assert.ok(fetch.signals.includes('En_PC')&&fetch.signals.includes('Ld_MAR'));
+ assert.equal(typeof fetch.controlWord,'number');
  for(let i=0;i<12&&record.state.execution.mode!=='halted';i++)dispatch('fast',64);
  assert.equal(record.state.execution.mode,'halted');
  assert.equal(record.state.ram.bytes[232],27);
  assert.equal(sheets.get('CPU').getRange('H4').getValue(),'FLUJO · CPU');
 });
 
-test('catalog handles collisions, rename, deletion and protected demos',()=>{
+test('catalog handles collisions, inline sources, rename and deletion',()=>{
  const {c}=environment();
  c.P2_Setup();
  c.P2_WriteEditor('MOV AX, 27\nHALT');
  const original=c.P2_SaveEditor('Original',null);
  assert.throws(()=>c.P2_SaveEditor('Original',null),/Ya existe/);
  c.P2_WriteEditor('MOV AX, 35\nHALT');
- const renamed=c.P2_SaveEditor('Renombrado',original);
+ const renamed=c.P2_SaveEditor('Renombrado',original,'MOV AX, 35\nHALT');
  assert.equal(c.P2_GetProgram(renamed),'MOV AX, 35\nHALT');
- assert.throws(()=>c.P2_GetProgram(original),/no encontrado/);
- assert.throws(()=>c.P2_DeleteProgram('arithmetic'),/propios/);
+ assert.equal(renamed,original);
+ c.P2_SaveEditor('Aritmética editable','arithmetic','MOV AX, 32\nHALT');
+ assert.equal(c.P2_GetProgram('arithmetic'),'MOV AX, 32\nHALT');
  c.P2_DeleteProgram(renamed);
- assert.equal(c.P2_CatalogList().length,3);
+ c.P2_DeleteProgram('arithmetic');
+ assert.equal(c.P2_CatalogList().length,2);
 });

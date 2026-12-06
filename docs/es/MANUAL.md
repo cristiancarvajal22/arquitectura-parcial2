@@ -2,7 +2,7 @@
 
 Responsable: Marcelo · tarea #38.
 
-[English](../en/MANUAL.md) · [Planilla del equipo](https://docs.google.com/spreadsheets/d/1VhOJ5jGlvC1rMByyLyrB1OWXCSWokwGDJDajLnvnqLE/edit)
+[English](../en/MANUAL.md)
 
 ## Instalar la versión integrada
 
@@ -18,15 +18,9 @@ Responsable: Marcelo · tarea #38.
 El motor permanece bloqueado si el perfil tiene estado `proposal`. La activación selecciona explícitamente el perfil `team-integration-40-v1`; no modifica los ejemplos históricos del contrato.
 
 ## Cargar y ejecutar
+Abre **Simulador P2 → Abrir CPU visual**. La vista ampliada se abre sobre la pestaña **CPU**. **Ejecutar rápido** avanza hasta 64 micropasos por petición y actualiza los paneles una vez por lote. **Ver recorrido** reproduce los eventos confirmados en orden. **1 instrucción** avanza hasta la siguiente instrucción, espera al teclado o se detiene en HALT. **1 micropaso** muestra una operación de hardware. **Pausar** detiene el avance al terminar la petición actual. **Reiniciar** limpia el programa, la RAM, Swap, cachés, métricas y cola, y conserva el perfil.
 
-- Elegir una de las tres demos y pulsar **Cargar demo**.
-- **STEP** confirma un micro-paso, con como máximo una transferencia de datos/dirección por segmento.
-- **RUN** agenda lotes de hasta ocho micro-pasos desde el navegador. La interfaz no usa un bucle de espera en el servidor.
-- **PAUSA** detiene el agendamiento y cambia el modo a pausa. Esperar a que termine una petición en curso antes de iniciar otra acción.
-- **RESET** crea un estado nuevo, limpia programa, RAM ordinaria, Swap, cachés, métricas y cola; preserva el perfil elegido. Volver a cargar una demo antes de ejecutar.
-- Para introducir código propio, editar **Editor**, una línea ASM por celda desde A2, y pulsar **Cargar código de la hoja Editor**. Se valida todo el programa antes de sustituir el estado.
-
-El cargador conserva el mapa de línea fuente → dirección → bytes. No permite programas que invadan la página 15 de E/S, ni saltos fuera de una frontera de instrucción reconocida.
+Selecciona una demo y pulsa **Cargar programa**. El cargador valida el código completo, conserva el mapa entre líneas y direcciones, y rechaza código en la página de E/S o saltos a direcciones que no inician una instrucción.
 
 ## Demos y resultados esperados
 
@@ -36,7 +30,7 @@ El cargador conserva el mapa de línea fuente → dirección → bytes. No permi
 | Eco | Cargar; escribir ABCDEFGH y enviar al teclado; ejecutar | LCD=ABCDEFGH; cola vacía; cursor 0 |
 | Accesos dispersos | Cargar y ejecutar | DX=71; fallos de página, FIFO y guardados de víctimas Dirty visibles |
 
-En Eco, ejecutar con la cola vacía deja pendiente la misma instrucción IN. Enviar caracteres y continuar con RUN. Si se quiere usar STEP después de RUN, pulsar PAUSA primero. Una cola llena rechaza una entrada que no cabe sin aceptar una parte oculta.
+En Eco, ejecutar con la cola vacía deja pendiente la misma instrucción IN. Envía caracteres y continúa con **Ejecutar rápido** o **Ver recorrido**. Una cola llena rechaza una entrada que no cabe sin aceptar una parte oculta.
 
 ## Leer los paneles
 
@@ -63,9 +57,16 @@ La hoja es una vista. Editar sus celdas de RAM o MMU no modifica el estado persi
 
 Este mapa coincide con RAM, teclado, ensamblador y caché L2 del equipo. Los ejemplos antiguos que usaban PA 240/248 son ilustrativos, no el perfil de integración.
 
+## Administrar programas propios
+1. Pulsa **Nuevo** y escribe un nombre. En **Editor**, introduce una línea ASM por celda desde A2. **Verificar Editor** indica el tamaño en bytes o el error por línea.
+2. Pulsa **Guardar nuevo** para agregarlo al catálogo. Selecciona un programa guardado y usa **Abrir en Editor** para consultarlo o editarlo. Pulsa **Guardar cambios** al modificar su fuente o nombre.
+3. Pulsa **Cargar programa** y elige un modo de ejecución. Para quitar un programa guardado, elige **Eliminar** y confirma. Las demos originales están protegidas.
+
+En el diagrama, dorado indica el buffer emisor, cian el receptor y verde ambas funciones. Un pulso recorre el segmento de bus correspondiente. La vista muestra el valor transferido, las señales activas, la dirección y el acierto o fallo de caché. **Traza** conserva cada evento confirmado, incluidos los que solo se reproducen en el modo visual.
+
 ## Pruebas y límites de la evidencia
 
-Las pruebas locales verifican las tres demos mediante el motor real y comprueban el adaptador de Sheets con servicios simulados. Las trazas están en [evidence/integration](../evidence/integration).
+Las pruebas locales verifican las tres demos mediante el motor real y comprueban el adaptador de Sheets con servicios simulados. Las trazas están en [evidence/integration](../evidence/integration/demos.json).
 
 La validación desde otra computadora, la instalación de este paquete en la planilla y las capturas de la versión integrada deben registrarse con resultados reales. La vista aislada anterior de MMU/LCD no sustituye esa validación.
 

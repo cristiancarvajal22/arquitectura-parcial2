@@ -1,7 +1,7 @@
 # Bus arbitration · first delivery for #7
 
 [Español](../es/BUSES.md) · [Source](../../src/buses/arbiter.js) ·
-[Runnable demo](../../examples/buses/pc-to-mar.cjs) · [Evidence](../evidence/P2-007.md).
+[Runnable demo](../../examples/buses/pc-to-mar.cjs).
 
 ## Implemented behavior
 
@@ -38,7 +38,7 @@ the same path. Ports cannot target the reserved revision/buses metadata.
 
 The demo connects PC/MAR to the address segment and other endpoints to the
 data segment to test Enable/Load. IR receives one byte at one of its four
-positions, following the [ISA integrated in PR #51](../ISA_MAPA_MEMORIA.md).
+positions, following the [integrated ISA](ARCHITECTURE_ISA.md).
 RAM[224] and RAM[232] are the first KBD/LCD positions; LCD starts with eight
 ASCII spaces (32). Their internal-bus
 connection is a test arrangement; the final external route/bridges belong to #3.

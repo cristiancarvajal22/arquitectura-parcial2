@@ -1,5 +1,10 @@
 # Integración de las tareas de Marcelo
 
+Para la defensa, **Ejecutar rápido** confirma lotes de micropasos y **1 instrucción**
+continúa hasta el límite de instrucción, HALT o la espera del teclado.
+La [CPU visual](MANUAL.md) anima emisores, receptores y valores a partir
+de cada evento confirmado por el motor.
+
 El coordinador está en `src/core/machine.js`. Consume los módulos de CPU/ALU, buses, RAM, FIFO, teclado, ensamblador, L1I, L2 y Swap del equipo; sus commits originales se preservan como ancestros de esta rama.
 
 ## Recorrido

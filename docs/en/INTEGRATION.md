@@ -2,7 +2,7 @@
 
 `src/core/machine.js` coordinates the team's CPU/ALU, bus arbiter, RAM, page FIFO, keyboard, parser, L1I, L2 and Swap modules. Their original commits remain ancestors of the integration branch.
 
-Each STEP publishes one committed microstep, with at most one byte transfer on a data segment. The detached candidate is validated before publication. Rejection does not advance clock, metrics or architectural state. Page faults progress through Dirty-victim save, physical cache invalidation, 32-byte load and table installation before retrying the original access.
+The engine commits microsteps with at most one byte transfer on a data segment. Fast execution commits bounded batches, and instruction stepping continues across batches until the instruction finishes, HALT or a keyboard wait. The CPU view uses each confirmed event's drivers, receivers and segment values to animate the transfer. Page faults progress through dirty-victim save, physical cache invalidation, 32-byte load and table installation before retrying the original access.
 
 Memory requests retain their logical ID, stage, transfer position and lookup-accounting journal. An empty keyboard produces a pending result without consuming data. Latest-step replay and the clock controller's epoch/sequence receipts prevent duplicate effects.
 

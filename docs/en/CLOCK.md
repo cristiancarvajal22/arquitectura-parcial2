@@ -13,8 +13,10 @@ clock command ID. PR #52 BusMicroStep covers internal transfers only.
 
 Use `clockAppsScript(motorStep, createReset).initialize()` after wiring the real
 motor. Dispatch `{epoch, sequence: lastSequence+1, expectedRevision, action}`.
-Actions are step, run (integer limit 1..8), pause and reset. Pause before Step during
-Run. The UI awaits each batch, renders its committed events, then sends the next.
+Actions are `step`, `instruction`, `run` (1–8 microsteps), `fast` (1–64 microsteps),
+`pause` and `reset`. Large batches also stop early to fit the receipt budget.
+`instruction` reports when the next instruction boundary or HALT is reached.
+The UI awaits each batch, renders its committed events, then sends the next.
 Pause/reset are handled between batches; there is no server-side infinite loop.
 BUSY means retry the same request. Double clicks must retain their sequence.
 

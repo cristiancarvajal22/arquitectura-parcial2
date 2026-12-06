@@ -6,8 +6,10 @@ function P2_Clock() {
   });
 }
 function P2_InstallMenu(){SpreadsheetApp.getUi().createMenu('Simulador P2')
-  .addItem('Preparar y abrir controles','P2_Setup').addItem('Abrir controles','P2_OpenControls').addToUi();}
+  .addItem('Abrir CPU visual','P2_OpenCpu').addItem('Abrir controles','P2_OpenControls')
+  .addItem('Preparar y abrir controles','P2_Setup').addToUi();}
 function P2_Setup(){var record=P2_Clock().initialize();P2_Render(record.state);P2_EnsureSheet('Traza');
+  P2_CatalogList();
   var editor=P2_EnsureSheet('Editor');if(!editor.getRange('A2').getValue())P2_WriteEditor(P2Catalog.get('arithmetic').source);
   P2_InstallMenu();P2_OpenControls();}
 function P2_EnsureSheet(name){var ss=SpreadsheetApp.getActiveSpreadsheet();return ss.getSheetByName(name)||ss.insertSheet(name);}
@@ -43,22 +45,106 @@ function P2_Change(action,payload){
   }finally{lock.releaseLock();}
   P2_AppendEvents(result.events,record.epoch);P2_Render(record.state);return record;
 }
-function P2_Dispatch(request){var output=P2_Clock().dispatch(request);P2_AppendEvents(output.events,output.epoch);P2_Render(output.state);return P2_Read();}
-function P2_LoadDemo(id,expectedRevision){var entry=P2Catalog.get(id);var record=P2_Change('load',{source:entry.source,origin:0,expectedRevision:expectedRevision});P2_WriteEditor(entry.source);return record;}
-function P2_LoadEditor(expectedRevision){var sheet=P2_EnsureSheet('Editor');var lines=sheet.getRange(2,1,Math.max(1,sheet.getLastRow()-1),1).getDisplayValues().map(function(r){return r[0];});
-  return P2_Change('load',{source:lines.join('\n'),origin:0,expectedRevision:expectedRevision});}
+function P2_Dispatch(request){
+  var output=P2_Clock().dispatch(request);
+  P2_AppendEvents(output.events,output.epoch);
+  P2_Render(output.state,output.events);
+  return {epoch:output.epoch,sequence:output.sequence,state:output.state,
+    instructionComplete:output.instructionComplete===true,flow:P2_FlowFrames(output.events)};
+}
+function P2_WithCatalog(action) {
+  var lock=LockService.getScriptLock();
+  if(!lock.tryLock(1000))throw new Error('BUSY');
+  try {
+    var sheet=P2_EnsureSheet('Catalogo P2');
+    if(!sheet.getRange('A1').getValue()){
+      var seeds=P2Catalog.list().map(function(entry){return [entry.id,entry.name,"'"+entry.source];});
+      var rows=[['ID','Programa','Fuente ASM']].concat(seeds);
+      sheet.getRange(1,1,rows.length,3).setValues(rows);
+      sheet.setFrozenRows(1);
+    }
+    var entries=sheet.getRange(2,1,Math.max(1,sheet.getLastRow()-1),3).getValues();
+    return action(sheet,entries);
+  }finally{lock.releaseLock();}
+}
+function P2_CatalogList(){
+  return P2_WithCatalog(function(sheet,entries){
+    return entries.filter(function(row){return row[0]&&row[1];}).map(function(row){
+      return {id:String(row[0]),name:String(row[1]),editable:String(row[0]).indexOf('user:')===0};
+    });
+  });
+}
+function P2_GetProgram(id) {
+  return P2_WithCatalog(function(sheet,entries){
+    var row=entries.find(function(entry){return entry[0]===id;});
+    if(!row)throw new Error('Programa no encontrado.');
+    return String(row[2]);
+  });
+}
+function P2_ReadEditor(){
+  var sheet=P2_EnsureSheet('Editor');
+  return sheet.getRange(2,1,Math.max(1,sheet.getLastRow()-1),1).getDisplayValues().map(function(row){return row[0];}).join('\n');
+}
+function P2_CheckSource(source){
+  var result=AsmParser.assemble(source,0);
+  if(!result.ok)return {ok:false,message:result.errors.map(function(error){return 'Línea '+error.line+': '+error.message;}).join('\n')};
+  if(!result.instructions.length)return {ok:false,message:'El programa está vacío.'};
+  return {ok:true,message:'Fuente válida: '+result.bytes.length+' bytes.'};
+}
+function P2_VerifyEditor(){return P2_CheckSource(P2_ReadEditor());}
+function P2_SaveEditor(name,editingId){
+  name=typeof name==='string'?name.trim():'';
+  if(!name||name.length>70||/[\r\n]/.test(name))throw new Error('Escribe un nombre de hasta 70 caracteres.');
+  return P2_WithCatalog(function(sheet,entries){
+    var source=P2_ReadEditor(),result=P2_CheckSource(source);
+    if(!result.ok)throw new Error(result.message);
+    var id='user:'+name.toLowerCase();
+    var index=entries.findIndex(function(row){return row[0]===(editingId||id);});
+    if(editingId&&(index<0||editingId.indexOf('user:')!==0))
+      throw new Error('Selecciona un programa propio para editar.');
+    if(editingId!==undefined&&id!==editingId&&entries.some(function(row){return row[0]===id;}))
+      throw new Error('Ya existe un programa con ese nombre.');
+    var row=index<0?sheet.getLastRow()+1:index+2;
+    P2_EnsureGrid(sheet,row,3);
+    sheet.getRange(row,1,1,3).setValues([[id,"'"+name,"'"+source]]);
+    return id;
+  });
+}
+function P2_DeleteProgram(id){
+  if(typeof id!=='string'||id.indexOf('user:')!==0)throw new Error('Solo puedes eliminar programas propios.');
+  return P2_WithCatalog(function(sheet,entries){
+    var index=entries.findIndex(function(row){return row[0]===id;});
+    if(index<0)throw new Error('Programa no encontrado.');
+    sheet.getRange(index+2,1,1,3).clearContent();
+    return true;
+  });
+}
+function P2_SelectProgram(id){P2_WriteEditor(P2_GetProgram(id));}
+function P2_LoadDemo(id,expectedRevision){var source=P2_GetProgram(id);var record=P2_Change('load',{source:source,origin:0,expectedRevision:expectedRevision});P2_WriteEditor(source);return record;}
+function P2_LoadEditor(expectedRevision){
+  return P2_Change('load',{source:P2_ReadEditor(),origin:0,expectedRevision:expectedRevision});
+}
 function P2_WriteEditor(source){var sheet=P2_EnsureSheet('Editor');sheet.getRange('A1').setValue('Ensamblador: una línea por celda; carga desde el panel');
-  sheet.getRange(2,1,Math.max(1,sheet.getLastRow()-1),1).clearContent();var rows=source.split('\n').map(function(line){return ["'"+line];});
+  var rows=source.split('\n').map(function(line){return ["'"+line];});
+  P2_EnsureGrid(sheet,rows.length+1,1);
+  sheet.getRange(2,1,Math.max(1,sheet.getLastRow()-1),1).clearContent();
   sheet.getRange(2,1,rows.length,1).setNumberFormat('@').setValues(rows);sheet.setColumnWidth(1,650);}
-function P2_Render(state){
+function P2_Render(state,events){
   var cpu=P2_EnsureSheet('CPU'),c=state.cpu;
   var registers=[['Registro','Decimal','Hexadecimal']];['AX','BX','CX','DX'].forEach(function(k){registers.push([k,c.registers[k],c.registers[k].toString(16).toUpperCase().padStart(2,'0')]);});
   [['PC',c.pc],['MAR',c.mar],['MDR',c.mdr]].forEach(function(x){registers.push([x[0],x[1],x[1].toString(16).toUpperCase().padStart(x[0]==='MDR'?2:3,'0')]);});
-  cpu.getRange('A1').setValue('Los Anunakis · Computadora de 8 bits');cpu.getRange('A2:D2').setValues([['Estado',state.execution.mode,'Perfil',state.profile.status]]);
+  var waiting=state.execution.pendingRequest&&state.execution.pendingRequest.stage==='io'&&state.execution.pendingRequest.consume&&state.io.keyboard.count===0;
+cpu.getRange('E2:F3').setValues([['Estado confirmado',c&&state.execution.mode==='halted'?'FINALIZADO':state.execution.mode==='error'?'ERROR':waiting?'ESPERANDO TECLADO':state.execution.mode==='running'?'EN EJECUCIÓN (último lote)':'EN PAUSA'],['Actualizado (UTC)',new Date().toISOString()]]);
+cpu.getRange('A1').setValue('Los Anunakis · Computadora de 8 bits');cpu.getRange('A2:D2').setValues([['Estado',state.execution.mode,'Perfil',state.profile.status]]);
+  cpu.getRange('C5:C11').setNumberFormat('@');
   cpu.getRange(4,1,registers.length,3).setValues(registers);cpu.getRange('E4:F9').setValues([['Indicador','Valor'],['ZF',c.flags.ZF?1:0],['CF',c.flags.CF?1:0],['SF',c.flags.SF?1:0],['Ciclo',state.clock.cycle],['Micro paso',state.clock.microStep]]);
   cpu.getRange('A14:B16').setValues([['Fase',state.clock.phase],['IR (bytes)',c.ir.bytes.map(function(b){return b.toString(16).padStart(2,'0');}).join(' ')],['Instrucción',c.ir.decoded?c.ir.decoded.mnemonic:'']]);
   var busRows=[['Segmento','Nivel','Valor','Emisor','Receptores']];Object.keys(state.buses).forEach(function(k){var b=state.buses[k];busRows.push([k,b.level,b.value===null?'High-Z':b.value,b.drivers.join(', '),b.receivers.join(', ')]);});
   cpu.getRange(19,1,busRows.length,5).setValues(busRows);cpu.setColumnWidth(1,230);cpu.setColumnWidths(2,5,130);
+  cpu.getRange(20,1,busRows.length-1,5).setBackgrounds(busRows.slice(1).map(function(row){
+    return Array(5).fill(row[1]==='Z'?'#F2F2F2':'#D9EAD3');
+  }));
+  P2_RenderCpuFlow(cpu,state,events);
   var mmu=P2_EnsureSheet('MMU_P2_011'),rows=mmuPageTableRows(state.mmu.pages).rows;
   mmu.getRange('A1').setValue('Tabla de páginas · estado activo');mmu.getRange('A2:D2').setValues([['Marcos reemplazables',7,'FIFO',state.mmu.fifo.join(' → ')]]);
   var fault=state.mmu.fault;mmu.getRange('A3:F3').setValues([fault?['PAGE FAULT',fault.vpn,'PFN',fault.victimPfn,fault.stage,fault.transferredBytes+'/32']:['Sin Page Fault','','','','','']]);
@@ -86,6 +172,16 @@ function P2_Render(state){
   var lines=[['Línea','Válida','Tag','Dirty','B0','B1','B2','B3','B4','B5','B6','B7']];
   [['L1I',state.caches.l1i],['L1D',state.caches.l1d]].concat(state.caches.l2.lines.map(function(l,i){return ['L2-'+i,l];})).forEach(function(x){lines.push([x[0],x[1].valid?1:0,x[1].tag===null?'':x[1].tag,x[1].dirty?1:0].concat(x[1].bytes));});
   cache.getRange(6,1,7,12).setValues(lines);cache.getRange('A14:D14').setValues([['FIFO L2',state.caches.l2.fifo.join(' → '),'Page Faults',state.metrics.pageFaults]]);
+  var event=state.lastEvent,lookup=event&&event.lookup;
+  var lookupLevel=lookup?lookup.level.toUpperCase():'';
+  var tag=lookup&&Number.isInteger(event.pa)?Math.floor(event.pa/8):null;
+  var cacheLabel=lookup?lookupLevel+' '+lookup.outcome.toUpperCase():'—';
+  cache.getRange('A16:F16').setValues([['Búsqueda del paso',cacheLabel,'Tag',tag===null?'—':tag,'Fase',event?event.kind:'—']]);
+  cache.getRange('B16').setBackground(lookup?lookup.outcome==='hit'?'#D9EAD3':'#FCE8B2':'#F2F2F2');
+  cache.getRange(7,1,lines.length-1,12).setBackgrounds(lines.slice(1).map(function(row){
+    var levelMatches=row[0]===lookupLevel||(lookupLevel==='L2'&&row[0].indexOf('L2-')===0);
+    return Array(12).fill(lookup&&lookup.outcome==='hit'&&tag!==null&&levelMatches&&row[1]&&row[2]===tag?'#D9EAD3':'#FFFFFF');
+  }));
   lcdRenderSnapshot(state);P2_EnsureSheet('LCD_P2_023').getRange('A2').setValue('Video RAM · estado activo del simulador');
   var k=KeyboardQueue.view(state),kbd=P2_EnsureSheet('Teclado');kbd.getRange('A1:B5').setValues([['Cola de teclado',"'"+k.text],['Cantidad',k.count],['Head',k.head],['Tail',k.tail],['Capacidad',8]]);
   var control=P2_EnsureSheet('Señales'),sigrows=[['Bit','Señal','Activa','Estado']];P2Machine.signals.forEach(function(k,i){sigrows.push([i,k,state.cpu.control.signals[k]?1:0,k.indexOf('En_')===0?(state.cpu.control.signals[k]?'Conduce':'High-Z'):'']);});
@@ -99,16 +195,70 @@ function P2_Render(state){
   [cpu,mmu,cache,control].forEach(function(sh){sh.getRange(sh===mmu?'A5:F5':sh===cpu?'A4:C4':sh===cache?'A1:D1':'A1:D1').setFontWeight('bold').setBackground('#243746').setFontColor('#FFFFFF');});
 }
 function P2_AppendEvents(events,epoch){if(!events.length)return;var sheet=P2_EnsureSheet('Traza');
+  P2_EnsureGrid(sheet,1,15);
   if(!sheet.getRange('A1').getValue())sheet.getRange('A1:M1').setValues([['Época','Evento','Revisión','Ciclo','Fase','VA','PA','Bytes','Emisores','Receptores','Señales','Micro-palabra','Cambios JSON']]);
+  sheet.getRange('N1:O1').setValues([['Caché','Resultado']]);
   var last=sheet.getLastRow()>1?sheet.getRange(sheet.getLastRow(),1,1,2).getValues()[0]:[0,0];
   var fresh=events.filter(function(e){return last[0]!==epoch||e.id>last[1];});if(!fresh.length)return;
   var rows=fresh.map(function(e){return [epoch,e.id,e.revisionAfter,e.cycle,e.kind,e.va===null?'':e.va,e.pa===null?'':e.pa,e.bytes.join(' '),
     e.segments.filter(function(b){return b.driver;}).map(function(b){return b.name+':'+b.driver;}).join(' | '),
     e.segments.filter(function(b){return b.receivers.length;}).map(function(b){return b.name+':'+b.receivers.join(',');}).join(' | '),
-    Object.keys(e.signals).filter(function(k){return e.signals[k];}).join(' '),e.controlWord===null?'':e.controlWord,JSON.stringify(e.changes)];});
+    Object.keys(e.signals).filter(function(k){return e.signals[k];}).join(' '),e.controlWord===null?'':e.controlWord,JSON.stringify(e.changes),
+    e.lookup?e.lookup.level.toUpperCase():'',e.lookup?e.lookup.outcome:''];});
   var start=sheet.getLastRow()+1;
-  P2_EnsureGrid(sheet,start+rows.length-1,13);
-  sheet.getRange(start,1,rows.length,13).setValues(rows);sheet.setFrozenRows(1);
+  P2_EnsureGrid(sheet,start+rows.length-1,15);
+  sheet.getRange(start,1,rows.length,15).setValues(rows);sheet.setFrozenRows(1);
 }
 function P2_OpenControls(){SpreadsheetApp.getUi().showSidebar(HtmlService.createHtmlOutput(P2_Sidebar()).setTitle('Simulador · controles'));}
-function P2_Sidebar(){return '<!doctype html><html><head><base target="_top"><style>body{font:14px Arial;padding:12px;color:#243746}button,select,input{padding:9px;margin:4px 0;width:100%;box-sizing:border-box}button{cursor:pointer}pre{white-space:pre-wrap;font-size:12px}.row{display:flex;gap:6px}.row button{width:50%}#lcd{font:24px monospace;letter-spacing:3px;background:#d9ead3;padding:12px;white-space:pre}#error{color:#a31515}</style></head><body><h3>Los Anunakis · CPU de 8 bits</h3><div id="status">Conectando…</div><pre id="lcd">        </pre><button onclick="change(\'activate\',{})">Activar configuración del equipo</button><select id="demo"><option value="arithmetic">Aritmética 7 × 5</option><option value="echo">Eco de ocho caracteres</option><option value="scattered">Fallos de página y caché</option></select><button onclick="loadDemo()">Cargar demo</button><button onclick="loadEditor()">Cargar código de la hoja Editor</button><div class="row"><button onclick="dispatch(\'step\')">STEP</button><button onclick="startRun()">RUN</button></div><div class="row"><button onclick="pause()">PAUSA</button><button onclick="reset()">RESET</button></div><input id="kbd" maxlength="8" placeholder="Teclado: hasta 8 caracteres"><button onclick="typeText()">Enviar al teclado</button><hr><label>Página a inspeccionar</label><input id="vpn" type="number" min="0" max="15" value="0"><button onclick="editReference()">Alternar Reference (en pausa)</button><hr><label for="pa">Editar byte de RAM en pausa</label><input id="pa" type="number" min="0" max="223" placeholder="Dirección física decimal"><input id="byte" type="number" min="0" max="255" placeholder="Byte decimal"><button onclick="editRam()">Aplicar byte</button><pre id="details"></pre><p id="error"></p><script>let record=null,busy=false,running=false,pendingAction=null;function error(e){busy=false;running=false;document.getElementById("error").textContent=e.message||String(e);google.script.run.withSuccessHandler(r=>{show(r);document.getElementById("error").textContent=e.message||String(e);}).P2_Read();}function show(r){record=r;busy=false;if(!r)return;if(pendingAction){let action=pendingAction;pendingAction=null;dispatch(action);return;}let s=r.state;document.getElementById("error").textContent="";document.getElementById("status").textContent=s.execution.mode+" · "+s.profile.status+" · ciclo "+s.clock.cycle;document.getElementById("lcd").textContent=s.ram.bytes.slice(s.io.lcd.basePa,s.io.lcd.basePa+8).map(b=>b>=32&&b<=126?String.fromCharCode(b):" ").join("");document.getElementById("details").textContent=JSON.stringify(s.cpu.registers)+"\\n"+s.clock.phase+"\\nFIFO: "+s.mmu.fifo.join(",")+(s.mmu.fault?"\\nPAGE FAULT: "+JSON.stringify(s.mmu.fault):"");if(running&&s.execution.mode!=="halted"){if(s.execution.pendingRequest&&s.execution.pendingRequest.stage==="io"&&s.execution.pendingRequest.consume&&s.io.keyboard.count===0){running=false;return;}setTimeout(()=>dispatch("run"),150);}else running=false;}function dispatch(action){if(busy||!record)return;busy=true;google.script.run.withSuccessHandler(show).withFailureHandler(error).P2_Dispatch({action:action,epoch:record.epoch,sequence:record.sequence+1,expectedRevision:record.state.revision,limit:8});}function startRun(){running=true;dispatch("run");}function pause(){running=false;if(busy){pendingAction="pause";return;}dispatch("pause");}function reset(){running=false;if(busy){pendingAction="reset";return;}dispatch("reset");}function change(action,payload){if(busy||!record)return;running=false;busy=true;payload.expectedRevision=record.state.revision;google.script.run.withSuccessHandler(show).withFailureHandler(error).P2_Change(action,payload);}function loadDemo(){if(busy||!record)return;running=false;busy=true;google.script.run.withSuccessHandler(show).withFailureHandler(error).P2_LoadDemo(document.getElementById("demo").value,record.state.revision);}function loadEditor(){if(busy||!record)return;running=false;busy=true;google.script.run.withSuccessHandler(show).withFailureHandler(error).P2_LoadEditor(record.state.revision);}function typeText(){change("type",{text:document.getElementById("kbd").value});}function editRam(){let pa=document.getElementById("pa").valueAsNumber,value=document.getElementById("byte").valueAsNumber;if(!Number.isInteger(pa)||!Number.isInteger(value)){document.getElementById("error").textContent="Escribe una dirección y un byte enteros.";return;}change("editRam",{pa:pa,value:value});}function editReference(){if(!record)return;let vpn=Number(document.getElementById("vpn").value);if(!Number.isInteger(vpn)||vpn<0||vpn>15)return;change("editPage",{vpn:vpn,referenced:!record.state.mmu.pages[vpn].referenced});}google.script.run.withSuccessHandler(show).withFailureHandler(error).P2_Read();</script></body></html>';}
+function P2_OpenCpu(){
+  var ss=SpreadsheetApp.getActiveSpreadsheet();
+  ss.setActiveSheet(P2_EnsureSheet('CPU'));
+  var html=HtmlService.createHtmlOutput(P2_Sidebar(true)).setWidth(1160).setHeight(780);
+  SpreadsheetApp.getUi().showModelessDialog(html,'Los Anunakis · CPU visual');
+}
+function P2_FlowFrames(events){
+  return (events||[]).filter(function(event){return event.kind!=='execution-control';}).map(function(event){
+    return {cycle:event.cycle,kind:event.kind,va:event.va,pa:event.pa,lookup:event.lookup||null,
+      signals:Object.keys(event.signals).filter(function(name){return event.signals[name];}),
+      segments:event.segments.filter(function(bus){return bus.driver;})};
+  });
+}
+function P2_RenderCpuFlow(cpu,state,events){
+  var frames=P2_FlowFrames(events&&events.length?events:state.lastEvent?[state.lastEvent]:[]);
+  var activity={};
+  frames.forEach(function(frame){
+    frame.segments.forEach(function(bus){
+      activity[bus.driver]=(activity[bus.driver]||0)|1;
+      bus.receivers.forEach(function(name){activity[name]=(activity[name]||0)|2;});
+    });
+  });
+  var latest=frames.slice().reverse().find(function(frame){
+    return frame.segments.some(function(bus){return bus.driver!=='UC';});
+  })||frames[frames.length-1];
+  var names=[['PC','MAR','MDR','IR','ALU','UC'],['AX','BX','CX','DX','L1I','L1D'],
+    ['MMU','L2','RAM','SWAP','KBD','LCD']];
+  var rows=[['FLUJO · CPU','DORADO: EMITE','CIAN: RECIBE','VERDE: AMBOS','CICLO',state.clock.cycle]];
+  var colors=[['#172836','#72501a','#145a74','#126451','#172836','#172836']];
+  names.forEach(function(group){
+    rows.push(group);
+    colors.push(group.map(function(name){return ['#263c4b','#72501a','#145a74','#126451'][activity[name]||0];}));
+  });
+  rows.push(['SEGMENTO','EMISOR','VALOR (HEX)','RECEPTOR','ESTADO','CICLO']);
+  colors.push(Array(6).fill('#172836'));
+  var active=latest?latest.segments:[];
+  var segments=[['internalAddress','Dir. virtual'],['internalData','Datos CPU'],['externalAddress','Dir. física'],
+    ['externalData','Datos externos'],['internalControl','Control CPU'],['externalControl','Control externo']];
+  segments.forEach(function(pair){
+    var bus=active.find(function(item){return item.name===pair[0];});
+    rows.push([pair[1],bus?bus.driver:'—',bus?'0x'+bus.value.toString(16).toUpperCase():'—',
+      bus?bus.receivers.join(', ')||'—':'—',bus?'ACTIVO':'HIGH-Z',latest?latest.cycle:'—']);
+    colors.push(Array(6).fill(bus?'#235063':'#263c4b'));
+  });
+  rows.push(['Señales',latest?latest.signals.filter(function(name){return /^En_|^Ld_/.test(name);}).join(' '):'—',
+    'Micropasos del lote',frames.length,'LCD',"'"+state.ram.bytes.slice(state.io.lcd.basePa,state.io.lcd.basePa+8)
+      .map(function(byte){return byte>=32&&byte<=126?String.fromCharCode(byte):'·';}).join('')]);
+  colors.push(Array(6).fill('#172836'));
+  P2_EnsureGrid(cpu,15,13);
+  cpu.getRange(4,8,rows.length,6).setValues(rows).setBackgrounds(colors)
+    .setFontColor('#FFFFFF').setFontWeight('bold');
+}

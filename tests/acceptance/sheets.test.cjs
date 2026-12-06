@@ -1,5 +1,5 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
-const {files,root}=require('../helpers/machine.cjs');
+const {root}=require('../helpers/machine.cjs');
 function environment(){
  const properties=new Map(),sheets=new Map();let held=false;
  function sheet(name){if(sheets.has(name))return sheets.get(name);const cells=new Map();
@@ -23,7 +23,7 @@ function environment(){
  const ui={createMenu(){return {addItem(){return this;},addToUi(){}};},showSidebar(){}};
  const c=vm.createContext({console,SpreadsheetApp:{getActiveSpreadsheet:()=>spreadsheet,getUi:()=>ui,flush(){}},
   PropertiesService:{getScriptProperties:()=>props},LockService:{getScriptLock:()=>({tryLock(){if(held)return false;held=true;return true;},releaseLock(){held=false;}})},HtmlService:{createHtmlOutput:html=>({setTitle(){return this;}})}});
- for(const file of files.concat(['assembler/catalog.js','core/clock.js','core/clock-store.js','sheets/lcd-view.js','sheets/marcelo-app.js']))vm.runInContext(fs.readFileSync(path.join(root,'src',file),'utf8'),c,{filename:file});
+ vm.runInContext(fs.readFileSync(path.join(root,'dist/SimuladorP2.gs'),'utf8'),c,{filename:'SimuladorP2.gs'});
  return {c,sheets,properties};
 }
 test('Sheets setup, persistent load, actual OUT, render and coherent reset',()=>{
@@ -55,4 +55,80 @@ test('Swap grows to 33 columns and trace expands beyond the default grid',()=>{
  assert.equal(trace.getMaxRows(),1001);
  assert.equal(trace.getRange('A1000').getValue(),'Existing row');
  assert.equal(trace.getRange('E1001').getValue(),'program-load');
+});
+test('catalog saves a verified editor copy and reloads it without replacing built-in programs',()=>{
+ const {c}=environment();
+ c.P2_Setup();
+ assert.equal(c.P2_CatalogList().length,3);
+ const record=c.P2_Change('activate',{});
+ c.P2_WriteEditor('MOV AX, 999\nHALT');
+ const before=JSON.stringify(c.P2_Read());
+ assert.match(c.P2_VerifyEditor().message,/Línea 1/);
+ assert.throws(()=>c.P2_SaveEditor('Variante'));
+ assert.equal(JSON.stringify(c.P2_Read()),before);
+ c.P2_WriteEditor('MOV AX, 27\nHALT');
+ const id=c.P2_SaveEditor('Variante');
+ assert.equal(c.P2_CatalogList().length,4);
+ assert.equal(JSON.stringify(c.P2_Read()),before);
+ c.P2_WriteEditor('HALT');
+ c.P2_SelectProgram(id);
+ assert.equal(c.P2_ReadEditor(),'MOV AX, 27\nHALT');
+ assert.equal(c.P2_LoadDemo(id,record.state.revision).state.program.source,'MOV AX, 27\nHALT');
+});
+test('cache lookup in STEP matches the visible panel and the ordered trace',()=>{
+ const {c,sheets}=environment();
+ c.P2_Setup();
+ let record=c.P2_Change('activate',{});
+ record=c.P2_Change('load',{source:'HALT',expectedRevision:record.state.revision});
+ let lookup;
+ for(let i=0;i<100&&!lookup;i++){
+  record=c.P2_Dispatch({action:'step',epoch:record.epoch,sequence:record.sequence+1,expectedRevision:record.state.revision});
+  lookup=record.state.lastEvent.lookup;
+ }
+ assert.equal(lookup.level,'l1i');
+ assert.equal(lookup.outcome,'miss');
+ assert.equal(sheets.get('Caches').getRange('B16').getValue(),'L1I MISS');
+ const trace=sheets.get('Traza');
+ assert.deepEqual(trace.getRange(trace.getLastRow(),14,1,2).getValues()[0],['L1I','miss']);
+});
+
+test('fast execution and instruction stepping use the same committed bus events',()=>{
+ const {c,sheets}=environment();
+ c.P2_Setup();
+ c.P2_Change('activate',{});
+ let record=c.P2_Change('load',{source:'MOV AX, 27\nOUT [LCD], AX\nHALT'});
+ function dispatch(action,limit){
+  record=c.P2_Dispatch({action,limit,epoch:record.epoch,sequence:record.sequence+1,expectedRevision:record.state.revision});
+  return record;
+ }
+ const cycle=record.state.clock.cycle, frames=[];
+ for(let i=0;i<12;i++){
+  const batch=dispatch('instruction');
+  frames.push(...batch.flow);
+  if(batch.instructionComplete)break;
+ }
+ assert.equal(record.instructionComplete,true);
+ assert.equal(record.state.cpu.registers.AX,27);
+ assert.equal(record.state.cpu.control.machine.sequence,1);
+ assert.ok(record.state.clock.cycle>cycle+8);
+ assert.ok(frames.some(frame=>frame.segments.some(bus=>bus.driver==='PC'&&bus.receivers.includes('MAR'))));
+ for(let i=0;i<12&&record.state.execution.mode!=='halted';i++)dispatch('fast',64);
+ assert.equal(record.state.execution.mode,'halted');
+ assert.equal(record.state.ram.bytes[232],27);
+ assert.equal(sheets.get('CPU').getRange('H4').getValue(),'FLUJO · CPU');
+});
+
+test('catalog handles collisions, rename, deletion and protected demos',()=>{
+ const {c}=environment();
+ c.P2_Setup();
+ c.P2_WriteEditor('MOV AX, 27\nHALT');
+ const original=c.P2_SaveEditor('Original',null);
+ assert.throws(()=>c.P2_SaveEditor('Original',null),/Ya existe/);
+ c.P2_WriteEditor('MOV AX, 35\nHALT');
+ const renamed=c.P2_SaveEditor('Renombrado',original);
+ assert.equal(c.P2_GetProgram(renamed),'MOV AX, 35\nHALT');
+ assert.throws(()=>c.P2_GetProgram(original),/no encontrado/);
+ assert.throws(()=>c.P2_DeleteProgram('arithmetic'),/propios/);
+ c.P2_DeleteProgram(renamed);
+ assert.equal(c.P2_CatalogList().length,3);
 });

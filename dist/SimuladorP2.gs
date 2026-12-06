@@ -2373,9 +2373,10 @@ function clockController(store, lock, motor, resetter) {
       if (!record) throw new Error('NOT_INITIALIZED');
       if (!request || !Number.isSafeInteger(request.sequence) || request.sequence < 1 ||
           !Number.isSafeInteger(request.expectedRevision) || request.expectedRevision < 0 ||
-          ['step','run','pause','reset'].indexOf(request.action) === -1) throw new Error('INVALID_REQUEST');
-      var limit = request.action === 'run' ? request.limit : 1;
-      if (!Number.isInteger(limit) || limit < 1 || limit > 8) throw new Error('INVALID_BATCH');
+          ['step','instruction','run','fast','pause','reset'].indexOf(request.action) === -1) throw new Error('INVALID_REQUEST');
+      var fast = request.action === 'fast', instruction = request.action === 'instruction';
+      var limit = fast || request.action === 'run' ? request.limit : instruction ? 64 : 1;
+      if (!Number.isInteger(limit) || limit < 1 || limit > (fast || instruction ? 64 : 8)) throw new Error('INVALID_BATCH');
       var key = JSON.stringify([request.epoch, request.sequence, request.expectedRevision, request.action, limit]);
       if (record.receipt && record.receipt.key === key) return clockClone(record.receipt.result);
       if (request.epoch !== record.epoch) throw new Error('STALE_SESSION');
@@ -2409,8 +2410,10 @@ function clockController(store, lock, motor, resetter) {
           if (next.profile.status !== 'ready' || !Array.isArray(next.profile.pendingIssues) || next.profile.pendingIssues.length) throw new Error('INVALID_PROFILE');
           if (next.execution.mode === 'halted') throw new Error('HALTED');
           if (['idle','paused','running'].indexOf(next.execution.mode) === -1) throw new Error('RESET_REQUIRED');
-          if (request.action === 'step' && next.execution.mode === 'running') throw new Error('PAUSE_FIRST');
-          mode(request.action === 'run' ? 'running' : 'paused');
+          if ((request.action === 'step' || instruction) && next.execution.mode === 'running') throw new Error('PAUSE_FIRST');
+          mode(fast || request.action === 'run' ? 'running' : 'paused');
+          var startInstruction = instruction ? next.cpu.control.machine.sequence : null;
+          var traceSize = 0;
           for (var i=0; i<limit; i++) {
             var result = motor(clockClone(next), {requestId:record.epoch+':'+request.sequence+':'+i,
               expectedRevision:next.revision});
@@ -2423,11 +2426,19 @@ function clockController(store, lock, motor, resetter) {
             next = clockClone(result.state); events = events.concat(clockClone(result.events));
             status = result.status;
             if (status === 'pending' || next.execution.mode === 'halted') break;
+            if (instruction && next.cpu.control.machine.sequence !== startInstruction) break;
+            if (fast || instruction) {
+              // Reserve space for the saved state and receipt in the two-slot store.
+              traceSize += JSON.stringify(result.events).replace(/[^\x00-\x7f]/g, '......').length;
+              if (traceSize >= 56000) break;
+            }
           }
         }
         record.sequence = request.sequence;
       }
       var output = {status:status, epoch:record.epoch, sequence:record.sequence, state:next, events:events};
+      if (instruction) output.instructionComplete = next.execution.mode === 'halted' ||
+        next.cpu.control.machine.sequence !== startInstruction;
       record.state=next; record.receipt={key:key,result:output};
       store.save(record); // The UI receives no events before durable publication succeeds.
       return clockClone(output);
@@ -2538,8 +2549,10 @@ function P2_Clock() {
   });
 }
 function P2_InstallMenu(){SpreadsheetApp.getUi().createMenu('Simulador P2')
-  .addItem('Preparar y abrir controles','P2_Setup').addItem('Abrir controles','P2_OpenControls').addToUi();}
+  .addItem('Abrir CPU visual','P2_OpenCpu').addItem('Abrir controles','P2_OpenControls')
+  .addItem('Preparar y abrir controles','P2_Setup').addToUi();}
 function P2_Setup(){var record=P2_Clock().initialize();P2_Render(record.state);P2_EnsureSheet('Traza');
+  P2_CatalogList();
   var editor=P2_EnsureSheet('Editor');if(!editor.getRange('A2').getValue())P2_WriteEditor(P2Catalog.get('arithmetic').source);
   P2_InstallMenu();P2_OpenControls();}
 function P2_EnsureSheet(name){var ss=SpreadsheetApp.getActiveSpreadsheet();return ss.getSheetByName(name)||ss.insertSheet(name);}
@@ -2575,22 +2588,106 @@ function P2_Change(action,payload){
   }finally{lock.releaseLock();}
   P2_AppendEvents(result.events,record.epoch);P2_Render(record.state);return record;
 }
-function P2_Dispatch(request){var output=P2_Clock().dispatch(request);P2_AppendEvents(output.events,output.epoch);P2_Render(output.state);return P2_Read();}
-function P2_LoadDemo(id,expectedRevision){var entry=P2Catalog.get(id);var record=P2_Change('load',{source:entry.source,origin:0,expectedRevision:expectedRevision});P2_WriteEditor(entry.source);return record;}
-function P2_LoadEditor(expectedRevision){var sheet=P2_EnsureSheet('Editor');var lines=sheet.getRange(2,1,Math.max(1,sheet.getLastRow()-1),1).getDisplayValues().map(function(r){return r[0];});
-  return P2_Change('load',{source:lines.join('\n'),origin:0,expectedRevision:expectedRevision});}
+function P2_Dispatch(request){
+  var output=P2_Clock().dispatch(request);
+  P2_AppendEvents(output.events,output.epoch);
+  P2_Render(output.state,output.events);
+  return {epoch:output.epoch,sequence:output.sequence,state:output.state,
+    instructionComplete:output.instructionComplete===true,flow:P2_FlowFrames(output.events)};
+}
+function P2_WithCatalog(action) {
+  var lock=LockService.getScriptLock();
+  if(!lock.tryLock(1000))throw new Error('BUSY');
+  try {
+    var sheet=P2_EnsureSheet('Catalogo P2');
+    if(!sheet.getRange('A1').getValue()){
+      var seeds=P2Catalog.list().map(function(entry){return [entry.id,entry.name,"'"+entry.source];});
+      var rows=[['ID','Programa','Fuente ASM']].concat(seeds);
+      sheet.getRange(1,1,rows.length,3).setValues(rows);
+      sheet.setFrozenRows(1);
+    }
+    var entries=sheet.getRange(2,1,Math.max(1,sheet.getLastRow()-1),3).getValues();
+    return action(sheet,entries);
+  }finally{lock.releaseLock();}
+}
+function P2_CatalogList(){
+  return P2_WithCatalog(function(sheet,entries){
+    return entries.filter(function(row){return row[0]&&row[1];}).map(function(row){
+      return {id:String(row[0]),name:String(row[1]),editable:String(row[0]).indexOf('user:')===0};
+    });
+  });
+}
+function P2_GetProgram(id) {
+  return P2_WithCatalog(function(sheet,entries){
+    var row=entries.find(function(entry){return entry[0]===id;});
+    if(!row)throw new Error('Programa no encontrado.');
+    return String(row[2]);
+  });
+}
+function P2_ReadEditor(){
+  var sheet=P2_EnsureSheet('Editor');
+  return sheet.getRange(2,1,Math.max(1,sheet.getLastRow()-1),1).getDisplayValues().map(function(row){return row[0];}).join('\n');
+}
+function P2_CheckSource(source){
+  var result=AsmParser.assemble(source,0);
+  if(!result.ok)return {ok:false,message:result.errors.map(function(error){return 'Línea '+error.line+': '+error.message;}).join('\n')};
+  if(!result.instructions.length)return {ok:false,message:'El programa está vacío.'};
+  return {ok:true,message:'Fuente válida: '+result.bytes.length+' bytes.'};
+}
+function P2_VerifyEditor(){return P2_CheckSource(P2_ReadEditor());}
+function P2_SaveEditor(name,editingId){
+  name=typeof name==='string'?name.trim():'';
+  if(!name||name.length>70||/[\r\n]/.test(name))throw new Error('Escribe un nombre de hasta 70 caracteres.');
+  return P2_WithCatalog(function(sheet,entries){
+    var source=P2_ReadEditor(),result=P2_CheckSource(source);
+    if(!result.ok)throw new Error(result.message);
+    var id='user:'+name.toLowerCase();
+    var index=entries.findIndex(function(row){return row[0]===(editingId||id);});
+    if(editingId&&(index<0||editingId.indexOf('user:')!==0))
+      throw new Error('Selecciona un programa propio para editar.');
+    if(editingId!==undefined&&id!==editingId&&entries.some(function(row){return row[0]===id;}))
+      throw new Error('Ya existe un programa con ese nombre.');
+    var row=index<0?sheet.getLastRow()+1:index+2;
+    P2_EnsureGrid(sheet,row,3);
+    sheet.getRange(row,1,1,3).setValues([[id,"'"+name,"'"+source]]);
+    return id;
+  });
+}
+function P2_DeleteProgram(id){
+  if(typeof id!=='string'||id.indexOf('user:')!==0)throw new Error('Solo puedes eliminar programas propios.');
+  return P2_WithCatalog(function(sheet,entries){
+    var index=entries.findIndex(function(row){return row[0]===id;});
+    if(index<0)throw new Error('Programa no encontrado.');
+    sheet.getRange(index+2,1,1,3).clearContent();
+    return true;
+  });
+}
+function P2_SelectProgram(id){P2_WriteEditor(P2_GetProgram(id));}
+function P2_LoadDemo(id,expectedRevision){var source=P2_GetProgram(id);var record=P2_Change('load',{source:source,origin:0,expectedRevision:expectedRevision});P2_WriteEditor(source);return record;}
+function P2_LoadEditor(expectedRevision){
+  return P2_Change('load',{source:P2_ReadEditor(),origin:0,expectedRevision:expectedRevision});
+}
 function P2_WriteEditor(source){var sheet=P2_EnsureSheet('Editor');sheet.getRange('A1').setValue('Ensamblador: una línea por celda; carga desde el panel');
-  sheet.getRange(2,1,Math.max(1,sheet.getLastRow()-1),1).clearContent();var rows=source.split('\n').map(function(line){return ["'"+line];});
+  var rows=source.split('\n').map(function(line){return ["'"+line];});
+  P2_EnsureGrid(sheet,rows.length+1,1);
+  sheet.getRange(2,1,Math.max(1,sheet.getLastRow()-1),1).clearContent();
   sheet.getRange(2,1,rows.length,1).setNumberFormat('@').setValues(rows);sheet.setColumnWidth(1,650);}
-function P2_Render(state){
+function P2_Render(state,events){
   var cpu=P2_EnsureSheet('CPU'),c=state.cpu;
   var registers=[['Registro','Decimal','Hexadecimal']];['AX','BX','CX','DX'].forEach(function(k){registers.push([k,c.registers[k],c.registers[k].toString(16).toUpperCase().padStart(2,'0')]);});
   [['PC',c.pc],['MAR',c.mar],['MDR',c.mdr]].forEach(function(x){registers.push([x[0],x[1],x[1].toString(16).toUpperCase().padStart(x[0]==='MDR'?2:3,'0')]);});
-  cpu.getRange('A1').setValue('Los Anunakis · Computadora de 8 bits');cpu.getRange('A2:D2').setValues([['Estado',state.execution.mode,'Perfil',state.profile.status]]);
+  var waiting=state.execution.pendingRequest&&state.execution.pendingRequest.stage==='io'&&state.execution.pendingRequest.consume&&state.io.keyboard.count===0;
+cpu.getRange('E2:F3').setValues([['Estado confirmado',c&&state.execution.mode==='halted'?'FINALIZADO':state.execution.mode==='error'?'ERROR':waiting?'ESPERANDO TECLADO':state.execution.mode==='running'?'EN EJECUCIÓN (último lote)':'EN PAUSA'],['Actualizado (UTC)',new Date().toISOString()]]);
+cpu.getRange('A1').setValue('Los Anunakis · Computadora de 8 bits');cpu.getRange('A2:D2').setValues([['Estado',state.execution.mode,'Perfil',state.profile.status]]);
+  cpu.getRange('C5:C11').setNumberFormat('@');
   cpu.getRange(4,1,registers.length,3).setValues(registers);cpu.getRange('E4:F9').setValues([['Indicador','Valor'],['ZF',c.flags.ZF?1:0],['CF',c.flags.CF?1:0],['SF',c.flags.SF?1:0],['Ciclo',state.clock.cycle],['Micro paso',state.clock.microStep]]);
   cpu.getRange('A14:B16').setValues([['Fase',state.clock.phase],['IR (bytes)',c.ir.bytes.map(function(b){return b.toString(16).padStart(2,'0');}).join(' ')],['Instrucción',c.ir.decoded?c.ir.decoded.mnemonic:'']]);
   var busRows=[['Segmento','Nivel','Valor','Emisor','Receptores']];Object.keys(state.buses).forEach(function(k){var b=state.buses[k];busRows.push([k,b.level,b.value===null?'High-Z':b.value,b.drivers.join(', '),b.receivers.join(', ')]);});
   cpu.getRange(19,1,busRows.length,5).setValues(busRows);cpu.setColumnWidth(1,230);cpu.setColumnWidths(2,5,130);
+  cpu.getRange(20,1,busRows.length-1,5).setBackgrounds(busRows.slice(1).map(function(row){
+    return Array(5).fill(row[1]==='Z'?'#F2F2F2':'#D9EAD3');
+  }));
+  P2_RenderCpuFlow(cpu,state,events);
   var mmu=P2_EnsureSheet('MMU_P2_011'),rows=mmuPageTableRows(state.mmu.pages).rows;
   mmu.getRange('A1').setValue('Tabla de páginas · estado activo');mmu.getRange('A2:D2').setValues([['Marcos reemplazables',7,'FIFO',state.mmu.fifo.join(' → ')]]);
   var fault=state.mmu.fault;mmu.getRange('A3:F3').setValues([fault?['PAGE FAULT',fault.vpn,'PFN',fault.victimPfn,fault.stage,fault.transferredBytes+'/32']:['Sin Page Fault','','','','','']]);
@@ -2618,6 +2715,16 @@ function P2_Render(state){
   var lines=[['Línea','Válida','Tag','Dirty','B0','B1','B2','B3','B4','B5','B6','B7']];
   [['L1I',state.caches.l1i],['L1D',state.caches.l1d]].concat(state.caches.l2.lines.map(function(l,i){return ['L2-'+i,l];})).forEach(function(x){lines.push([x[0],x[1].valid?1:0,x[1].tag===null?'':x[1].tag,x[1].dirty?1:0].concat(x[1].bytes));});
   cache.getRange(6,1,7,12).setValues(lines);cache.getRange('A14:D14').setValues([['FIFO L2',state.caches.l2.fifo.join(' → '),'Page Faults',state.metrics.pageFaults]]);
+  var event=state.lastEvent,lookup=event&&event.lookup;
+  var lookupLevel=lookup?lookup.level.toUpperCase():'';
+  var tag=lookup&&Number.isInteger(event.pa)?Math.floor(event.pa/8):null;
+  var cacheLabel=lookup?lookupLevel+' '+lookup.outcome.toUpperCase():'—';
+  cache.getRange('A16:F16').setValues([['Búsqueda del paso',cacheLabel,'Tag',tag===null?'—':tag,'Fase',event?event.kind:'—']]);
+  cache.getRange('B16').setBackground(lookup?lookup.outcome==='hit'?'#D9EAD3':'#FCE8B2':'#F2F2F2');
+  cache.getRange(7,1,lines.length-1,12).setBackgrounds(lines.slice(1).map(function(row){
+    var levelMatches=row[0]===lookupLevel||(lookupLevel==='L2'&&row[0].indexOf('L2-')===0);
+    return Array(12).fill(lookup&&lookup.outcome==='hit'&&tag!==null&&levelMatches&&row[1]&&row[2]===tag?'#D9EAD3':'#FFFFFF');
+  }));
   lcdRenderSnapshot(state);P2_EnsureSheet('LCD_P2_023').getRange('A2').setValue('Video RAM · estado activo del simulador');
   var k=KeyboardQueue.view(state),kbd=P2_EnsureSheet('Teclado');kbd.getRange('A1:B5').setValues([['Cola de teclado',"'"+k.text],['Cantidad',k.count],['Head',k.head],['Tail',k.tail],['Capacidad',8]]);
   var control=P2_EnsureSheet('Señales'),sigrows=[['Bit','Señal','Activa','Estado']];P2Machine.signals.forEach(function(k,i){sigrows.push([i,k,state.cpu.control.signals[k]?1:0,k.indexOf('En_')===0?(state.cpu.control.signals[k]?'Conduce':'High-Z'):'']);});
@@ -2631,18 +2738,73 @@ function P2_Render(state){
   [cpu,mmu,cache,control].forEach(function(sh){sh.getRange(sh===mmu?'A5:F5':sh===cpu?'A4:C4':sh===cache?'A1:D1':'A1:D1').setFontWeight('bold').setBackground('#243746').setFontColor('#FFFFFF');});
 }
 function P2_AppendEvents(events,epoch){if(!events.length)return;var sheet=P2_EnsureSheet('Traza');
+  P2_EnsureGrid(sheet,1,15);
   if(!sheet.getRange('A1').getValue())sheet.getRange('A1:M1').setValues([['Época','Evento','Revisión','Ciclo','Fase','VA','PA','Bytes','Emisores','Receptores','Señales','Micro-palabra','Cambios JSON']]);
+  sheet.getRange('N1:O1').setValues([['Caché','Resultado']]);
   var last=sheet.getLastRow()>1?sheet.getRange(sheet.getLastRow(),1,1,2).getValues()[0]:[0,0];
   var fresh=events.filter(function(e){return last[0]!==epoch||e.id>last[1];});if(!fresh.length)return;
   var rows=fresh.map(function(e){return [epoch,e.id,e.revisionAfter,e.cycle,e.kind,e.va===null?'':e.va,e.pa===null?'':e.pa,e.bytes.join(' '),
     e.segments.filter(function(b){return b.driver;}).map(function(b){return b.name+':'+b.driver;}).join(' | '),
     e.segments.filter(function(b){return b.receivers.length;}).map(function(b){return b.name+':'+b.receivers.join(',');}).join(' | '),
-    Object.keys(e.signals).filter(function(k){return e.signals[k];}).join(' '),e.controlWord===null?'':e.controlWord,JSON.stringify(e.changes)];});
+    Object.keys(e.signals).filter(function(k){return e.signals[k];}).join(' '),e.controlWord===null?'':e.controlWord,JSON.stringify(e.changes),
+    e.lookup?e.lookup.level.toUpperCase():'',e.lookup?e.lookup.outcome:''];});
   var start=sheet.getLastRow()+1;
-  P2_EnsureGrid(sheet,start+rows.length-1,13);
-  sheet.getRange(start,1,rows.length,13).setValues(rows);sheet.setFrozenRows(1);
+  P2_EnsureGrid(sheet,start+rows.length-1,15);
+  sheet.getRange(start,1,rows.length,15).setValues(rows);sheet.setFrozenRows(1);
 }
 function P2_OpenControls(){SpreadsheetApp.getUi().showSidebar(HtmlService.createHtmlOutput(P2_Sidebar()).setTitle('Simulador · controles'));}
-function P2_Sidebar(){return '<!doctype html><html><head><base target="_top"><style>body{font:14px Arial;padding:12px;color:#243746}button,select,input{padding:9px;margin:4px 0;width:100%;box-sizing:border-box}button{cursor:pointer}pre{white-space:pre-wrap;font-size:12px}.row{display:flex;gap:6px}.row button{width:50%}#lcd{font:24px monospace;letter-spacing:3px;background:#d9ead3;padding:12px;white-space:pre}#error{color:#a31515}</style></head><body><h3>Los Anunakis · CPU de 8 bits</h3><div id="status">Conectando…</div><pre id="lcd">        </pre><button onclick="change(\'activate\',{})">Activar configuración del equipo</button><select id="demo"><option value="arithmetic">Aritmética 7 × 5</option><option value="echo">Eco de ocho caracteres</option><option value="scattered">Fallos de página y caché</option></select><button onclick="loadDemo()">Cargar demo</button><button onclick="loadEditor()">Cargar código de la hoja Editor</button><div class="row"><button onclick="dispatch(\'step\')">STEP</button><button onclick="startRun()">RUN</button></div><div class="row"><button onclick="pause()">PAUSA</button><button onclick="reset()">RESET</button></div><input id="kbd" maxlength="8" placeholder="Teclado: hasta 8 caracteres"><button onclick="typeText()">Enviar al teclado</button><hr><label>Página a inspeccionar</label><input id="vpn" type="number" min="0" max="15" value="0"><button onclick="editReference()">Alternar Reference (en pausa)</button><hr><label for="pa">Editar byte de RAM en pausa</label><input id="pa" type="number" min="0" max="223" placeholder="Dirección física decimal"><input id="byte" type="number" min="0" max="255" placeholder="Byte decimal"><button onclick="editRam()">Aplicar byte</button><pre id="details"></pre><p id="error"></p><script>let record=null,busy=false,running=false,pendingAction=null;function error(e){busy=false;running=false;document.getElementById("error").textContent=e.message||String(e);google.script.run.withSuccessHandler(r=>{show(r);document.getElementById("error").textContent=e.message||String(e);}).P2_Read();}function show(r){record=r;busy=false;if(!r)return;if(pendingAction){let action=pendingAction;pendingAction=null;dispatch(action);return;}let s=r.state;document.getElementById("error").textContent="";document.getElementById("status").textContent=s.execution.mode+" · "+s.profile.status+" · ciclo "+s.clock.cycle;document.getElementById("lcd").textContent=s.ram.bytes.slice(s.io.lcd.basePa,s.io.lcd.basePa+8).map(b=>b>=32&&b<=126?String.fromCharCode(b):" ").join("");document.getElementById("details").textContent=JSON.stringify(s.cpu.registers)+"\\n"+s.clock.phase+"\\nFIFO: "+s.mmu.fifo.join(",")+(s.mmu.fault?"\\nPAGE FAULT: "+JSON.stringify(s.mmu.fault):"");if(running&&s.execution.mode!=="halted"){if(s.execution.pendingRequest&&s.execution.pendingRequest.stage==="io"&&s.execution.pendingRequest.consume&&s.io.keyboard.count===0){running=false;return;}setTimeout(()=>dispatch("run"),150);}else running=false;}function dispatch(action){if(busy||!record)return;busy=true;google.script.run.withSuccessHandler(show).withFailureHandler(error).P2_Dispatch({action:action,epoch:record.epoch,sequence:record.sequence+1,expectedRevision:record.state.revision,limit:8});}function startRun(){running=true;dispatch("run");}function pause(){running=false;if(busy){pendingAction="pause";return;}dispatch("pause");}function reset(){running=false;if(busy){pendingAction="reset";return;}dispatch("reset");}function change(action,payload){if(busy||!record)return;running=false;busy=true;payload.expectedRevision=record.state.revision;google.script.run.withSuccessHandler(show).withFailureHandler(error).P2_Change(action,payload);}function loadDemo(){if(busy||!record)return;running=false;busy=true;google.script.run.withSuccessHandler(show).withFailureHandler(error).P2_LoadDemo(document.getElementById("demo").value,record.state.revision);}function loadEditor(){if(busy||!record)return;running=false;busy=true;google.script.run.withSuccessHandler(show).withFailureHandler(error).P2_LoadEditor(record.state.revision);}function typeText(){change("type",{text:document.getElementById("kbd").value});}function editRam(){let pa=document.getElementById("pa").valueAsNumber,value=document.getElementById("byte").valueAsNumber;if(!Number.isInteger(pa)||!Number.isInteger(value)){document.getElementById("error").textContent="Escribe una dirección y un byte enteros.";return;}change("editRam",{pa:pa,value:value});}function editReference(){if(!record)return;let vpn=Number(document.getElementById("vpn").value);if(!Number.isInteger(vpn)||vpn<0||vpn>15)return;change("editPage",{vpn:vpn,referenced:!record.state.mmu.pages[vpn].referenced});}google.script.run.withSuccessHandler(show).withFailureHandler(error).P2_Read();</script></body></html>';}
+function P2_OpenCpu(){
+  var ss=SpreadsheetApp.getActiveSpreadsheet();
+  ss.setActiveSheet(P2_EnsureSheet('CPU'));
+  var html=HtmlService.createHtmlOutput(P2_Sidebar(true)).setWidth(1160).setHeight(780);
+  SpreadsheetApp.getUi().showModelessDialog(html,'Los Anunakis · CPU visual');
+}
+function P2_FlowFrames(events){
+  return (events||[]).filter(function(event){return event.kind!=='execution-control';}).map(function(event){
+    return {cycle:event.cycle,kind:event.kind,va:event.va,pa:event.pa,lookup:event.lookup||null,
+      signals:Object.keys(event.signals).filter(function(name){return event.signals[name];}),
+      segments:event.segments.filter(function(bus){return bus.driver;})};
+  });
+}
+function P2_RenderCpuFlow(cpu,state,events){
+  var frames=P2_FlowFrames(events&&events.length?events:state.lastEvent?[state.lastEvent]:[]);
+  var activity={};
+  frames.forEach(function(frame){
+    frame.segments.forEach(function(bus){
+      activity[bus.driver]=(activity[bus.driver]||0)|1;
+      bus.receivers.forEach(function(name){activity[name]=(activity[name]||0)|2;});
+    });
+  });
+  var latest=frames.slice().reverse().find(function(frame){
+    return frame.segments.some(function(bus){return bus.driver!=='UC';});
+  })||frames[frames.length-1];
+  var names=[['PC','MAR','MDR','IR','ALU','UC'],['AX','BX','CX','DX','L1I','L1D'],
+    ['MMU','L2','RAM','SWAP','KBD','LCD']];
+  var rows=[['FLUJO · CPU','DORADO: EMITE','CIAN: RECIBE','VERDE: AMBOS','CICLO',state.clock.cycle]];
+  var colors=[['#172836','#72501a','#145a74','#126451','#172836','#172836']];
+  names.forEach(function(group){
+    rows.push(group);
+    colors.push(group.map(function(name){return ['#263c4b','#72501a','#145a74','#126451'][activity[name]||0];}));
+  });
+  rows.push(['SEGMENTO','EMISOR','VALOR (HEX)','RECEPTOR','ESTADO','CICLO']);
+  colors.push(Array(6).fill('#172836'));
+  var active=latest?latest.segments:[];
+  var segments=[['internalAddress','Dir. virtual'],['internalData','Datos CPU'],['externalAddress','Dir. física'],
+    ['externalData','Datos externos'],['internalControl','Control CPU'],['externalControl','Control externo']];
+  segments.forEach(function(pair){
+    var bus=active.find(function(item){return item.name===pair[0];});
+    rows.push([pair[1],bus?bus.driver:'—',bus?'0x'+bus.value.toString(16).toUpperCase():'—',
+      bus?bus.receivers.join(', ')||'—':'—',bus?'ACTIVO':'HIGH-Z',latest?latest.cycle:'—']);
+    colors.push(Array(6).fill(bus?'#235063':'#263c4b'));
+  });
+  rows.push(['Señales',latest?latest.signals.filter(function(name){return /^En_|^Ld_/.test(name);}).join(' '):'—',
+    'Micropasos del lote',frames.length,'LCD',"'"+state.ram.bytes.slice(state.io.lcd.basePa,state.io.lcd.basePa+8)
+      .map(function(byte){return byte>=32&&byte<=126?String.fromCharCode(byte):'·';}).join('')]);
+  colors.push(Array(6).fill('#172836'));
+  P2_EnsureGrid(cpu,15,13);
+  cpu.getRange(4,8,rows.length,6).setValues(rows).setBackgrounds(colors)
+    .setFontColor('#FFFFFF').setFontWeight('bold');
+}
 
+function P2_Sidebar(){return "<!doctype html>\n<html lang=\"es\">\n<head>\n<base target=\"_top\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<style>\n:root{color-scheme:dark;--bg:#101a24;--panel:#182837;--line:#3a5366;--text:#eef6fb;--dim:#acc2d0;--gold:#ffcd74;--cyan:#64e7fa;--green:#7deec8}\n*{box-sizing:border-box}\nbody{margin:0;padding:14px;background:var(--bg);color:var(--text);font:14px/1.4 system-ui,sans-serif}\nbutton,input,select{font:inherit;color:inherit;background:#21374a;border:1px solid var(--line);border-radius:6px;padding:7px 9px;min-width:0}\nbutton{cursor:pointer}button:hover:not(:disabled){border-color:var(--cyan)}button:disabled{opacity:.45;cursor:default}\nbutton:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--cyan)}\nh1{font-size:22px;margin:0 0 8px}h2{font-size:15px;margin:0 0 10px}\nheader{display:flex;align-items:start;justify-content:space-between;gap:10px;flex-wrap:wrap}\n#status{font-weight:750;background:#263b4c;padding:6px 12px;border-radius:6px;white-space:nowrap}\n#status[data-kind=working]{color:var(--gold)}#status[data-kind=done]{color:var(--green)}#status[data-kind=error],#error{color:#ffb2ad}\n#health,#feedback,.subtle{color:var(--dim);margin:3px 0 9px}\n#error{white-space:pre-wrap;margin:0 0 6px}\n.layout{display:grid;gap:12px}.card{min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:11px}\n.actions,.fields,.legend{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:8px}\n.fields input,.fields select{flex:1 1 105px;width:100%}\n.primary{background:#144f60;border-color:#407e8e;font-weight:700}\n#board{position:relative;isolation:isolate;display:grid;gap:8px;overflow:hidden;padding:10px;border:1px solid #365064;border-radius:8px;background-color:#111f2a;background-image:radial-gradient(#2a4254 1px,transparent 1px);background-size:12px 12px}\n.nodes{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}\n.node{position:relative;z-index:2;text-align:center;padding:5px 2px;min-height:40px;border:1px solid #50677a;background:#243949;border-radius:5px;font-size:11px;font-weight:750}\n.node small{display:block;color:var(--dim);font:10px ui-monospace,monospace}\n.node.tx{border-color:var(--gold);box-shadow:0 0 10px #ffcd7455;color:var(--gold)}\n.node.rx{border-color:var(--cyan);box-shadow:0 0 10px #64e7fa55;color:var(--cyan)}\n.node.tx.rx{border-color:var(--green);color:var(--green)}\n.rail{position:relative;z-index:1;padding:2px 6px;border-left:4px solid var(--rail);background:#172b3a;font:11px ui-monospace,monospace;color:var(--dim)}\n.rail.active{background:#1f3d50;color:var(--text)}canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:3}\n.legend{margin-top:8px;font-size:11px;color:var(--dim)}.legend span{border-bottom:2px solid;padding:2px 0}\n.phases{display:grid;grid-template-columns:repeat(4,1fr);gap:3px;margin:8px 0}\n.phases span{padding:4px 2px;text-align:center;border-radius:4px;background:#263b4c;font-size:11px}\n.phases .active{background:#285a6e;color:#fff;font-weight:750}\n#frame{min-height:24px;font-weight:700}#paths,#details{font:11px/1.55 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--dim)}\n#lcd{margin:6px 0;background:#101e25;border:1px solid #365b58;color:var(--green);font:18px ui-monospace,monospace;letter-spacing:4px;padding:7px;border-radius:5px}\nsummary{cursor:pointer;color:var(--dim);margin:5px 0}.details-group{margin-top:10px}\n@media(min-width:835px){.layout{grid-template-columns:minmax(0,1fr) 310px;align-items:start}.nodes{gap:12px}.node{font-size:14px;padding:8px}.node small{font-size:11px}.rail{padding:4px 8px}#board{padding:14px;gap:10px}}\n@media(max-width:400px){body{padding:8px}.node{font-size:9px}.node small{font-size:8px}.nodes{gap:3px}}\n</style>\n</head>\n<body>\n<header><h1>Los Anunakis · CPU de 8 bits</h1><div id=\"status\" role=\"status\" aria-live=\"polite\">CONECTANDO</div></header>\n<p id=\"health\"></p><p id=\"error\" role=\"alert\"></p>\n<div class=\"layout\">\n<main class=\"card\">\n  <div class=\"actions\">\n    <button class=\"primary\" onclick=\"startRun('fast')\">Ejecutar rápido</button>\n    <button onclick=\"startRun('run')\">Ver recorrido</button>\n    <button onclick=\"startInstruction()\">1 instrucción</button>\n    <button onclick=\"dispatch('step')\">1 micropaso</button>\n    <button onclick=\"pause()\">Pausar</button>\n    <button onclick=\"reset()\">Reiniciar</button>\n  </div>\n  <div class=\"phases\" aria-label=\"Fase de CPU\"><span data-phase=\"fetch\">Fetch</span><span data-phase=\"decode\">Decode</span><span data-phase=\"execute\">Execute</span><span data-phase=\"store\">Store</span></div>\n  <div id=\"board\" aria-label=\"Diagrama de buses y buffers de la CPU\">\n    <div class=\"nodes\" id=\"core\"></div>\n    <div id=\"internalRails\"></div>\n    <div class=\"nodes\" id=\"bridge\"></div>\n    <div id=\"externalRails\"></div>\n    <div class=\"nodes\" id=\"peripherals\"></div>\n    <canvas id=\"wires\" aria-hidden=\"true\"></canvas>\n  </div>\n  <div class=\"legend\"><span style=\"color:var(--gold)\">Emite</span><span style=\"color:var(--cyan)\">Recibe</span><span style=\"color:var(--green)\">Emite y recibe</span><span>High-Z · sin emisor</span></div>\n  <div id=\"frame\"></div><div id=\"paths\"></div>\n  <details><summary>Registros, FIFO y detalles</summary><pre id=\"details\"></pre></details>\n</main>\n<aside class=\"card\">\n  <h2>Programas ASM</h2>\n  <div class=\"fields\"><select id=\"demo\" aria-label=\"Programa del catálogo\" onchange=\"catalogSelection()\"></select></div>\n  <div class=\"actions\"><button onclick=\"loadDemo()\">Cargar programa</button><button onclick=\"selectProgram()\">Abrir en Editor</button><button onclick=\"newProgram()\">Nuevo</button></div>\n  <div class=\"fields\"><input id=\"programName\" aria-label=\"Nombre del programa\" placeholder=\"Nombre del programa\" maxlength=\"70\"></div>\n  <div class=\"actions\"><button onclick=\"saveEditor(false)\">Guardar nuevo</button><button id=\"updateProgram\" onclick=\"saveEditor(true)\" disabled>Guardar cambios</button><button id=\"deleteProgram\" onclick=\"deleteProgram()\" disabled>Eliminar</button></div>\n  <div id=\"deleteConfirm\" hidden><p>¿Eliminar el programa seleccionado?</p><div class=\"actions\"><button onclick=\"confirmDelete()\">Confirmar eliminación</button><button onclick=\"catalogSelection()\">Cancelar</button></div></div>\n  <div class=\"actions\"><button onclick=\"verifyEditor()\">Verificar Editor</button><button onclick=\"loadEditor()\">Cargar Editor</button></div>\n  <p id=\"feedback\" aria-live=\"polite\"></p>\n  <h2>Teclado y LCD</h2>\n  <pre id=\"lcd\" aria-label=\"LCD\">        </pre>\n  <div class=\"fields\"><input id=\"kbd\" aria-label=\"Texto para el teclado\" maxlength=\"8\" placeholder=\"Hasta 8 caracteres\"><button onclick=\"typeText()\">Enviar</button></div>\n  <details class=\"details-group\"><summary>Configuración y memoria</summary>\n    <div class=\"actions\"><button onclick=\"change('activate',{})\">Activar configuración del equipo</button><button id=\"recover\" onclick=\"recoverState()\">Recuperar estado</button></div>\n    <div class=\"fields\"><input id=\"vpn\" aria-label=\"Página virtual\" type=\"number\" min=\"0\" max=\"15\" value=\"0\"><button onclick=\"editReference()\">Alternar Reference</button></div>\n    <div class=\"fields\"><input id=\"pa\" aria-label=\"Dirección física\" type=\"number\" min=\"0\" max=\"223\" placeholder=\"Dirección física\"><input id=\"byte\" aria-label=\"Byte decimal\" type=\"number\" min=\"0\" max=\"255\" placeholder=\"Byte decimal\"><button onclick=\"editRam()\">Editar RAM</button></div>\n  </details>\n</aside>\n</div>\n<script>\nconst flowGroups = {\n  core: ['PC','MAR','IR','AX','BX','CX','DX','ALU','UC'],\n  bridge: ['MDR','MMU','L1I','L1D','L2'],\n  peripherals: ['RAM','SWAP','KBD','LCD']\n};\nconst flowRails = {\n  internalAddress: ['Dirección virtual · 9 bits','#c7a9ff','internalRails'],\n  internalData: ['Datos CPU · 8 bits','#64e7fa','internalRails'],\n  internalControl: ['Control CPU · 40 bits','#ffcd74','internalRails'],\n  externalAddress: ['Dirección física · 8 bits','#c7a9ff','externalRails'],\n  externalData: ['Datos externos · 8 bits','#7deec8','externalRails'],\n  externalControl: ['Control externo · 40 bits','#ffcd74','externalRails']\n};\nconst flowNodes = {};\nconst flowLines = {};\nconst flowBoard = document.getElementById('board');\nconst flowCanvas = document.getElementById('wires');\nconst flowContext = flowCanvas.getContext('2d');\nlet flowAnimation, flowTimer, flowFrame;\n\nfor(const [group, names] of Object.entries(flowGroups)){\n  for(const name of names){\n    const node=document.createElement('div');\n    node.className='node';\n    node.textContent=name;\n    node.append(document.createElement('small'));\n    document.getElementById(group).append(node);\n    flowNodes[name]=node;\n  }\n}\nfor(const [key,[label,color,container]] of Object.entries(flowRails)){\n  const rail=document.createElement('div');\n  rail.className='rail';\n  rail.style.setProperty('--rail',color);\n  document.getElementById(container).append(rail);\n  flowLines[key]=rail;\n  rail.textContent=label+' · High-Z';\n}\n\nfunction flowHex(value, width){\n  return typeof value==='number'?'0x'+value.toString(16).toUpperCase().padStart(Math.ceil(width/4),'0'):'—';\n}\nfunction flowPhase(kind){\n  if(kind.includes('decode'))return 'decode';\n  if(kind.startsWith('cpu-fetch'))return 'fetch';\n  if(/write|output|commit-flags|transfer-to-register/.test(kind))return 'store';\n  if(kind.startsWith('cpu-'))return 'execute';\n  return null;\n}\nfunction flowDraw(frame, duration){\n  if(!frame){\n    frame={cycle:0,kind:'Sin transferencias confirmadas',segments:[],signals:[]};\n  }\n  cancelAnimationFrame(flowAnimation);\n  flowFrame=frame;\n  const active = Object.fromEntries(frame.segments.map(bus=>[bus.name,bus]));\n  for(const node of Object.values(flowNodes))node.classList.remove('tx','rx');\n  for(const [name,rail] of Object.entries(flowLines)){\n    const bus=active[name];\n    rail.classList.toggle('active',!!bus);\n    rail.textContent=flowRails[name][0]+' · '+(bus?flowHex(bus.value,bus.widthBits):'High-Z');\n    if(!bus)continue;\n    flowNodes[bus.driver]?.classList.add('tx');\n    for(const target of bus.receivers)flowNodes[target]?.classList.add('rx');\n  }\n  const phase=flowPhase(frame.kind)||frame.cpuPhase;\n  for(const item of document.querySelectorAll('[data-phase]'))item.classList.toggle('active',item.dataset.phase===phase);\n  document.getElementById('frame').textContent='Ciclo '+frame.cycle+' · '+frame.kind+\n    (frame.lookup?' · '+frame.lookup.level.toUpperCase()+' '+frame.lookup.outcome.toUpperCase():'');\n  const transfers=frame.segments.filter(bus=>bus.driver!=='UC').map(bus=>\n    bus.driver+(bus.receivers.length?' → '+bus.receivers.join(', '):' · conduce')+' · '+flowHex(bus.value,bus.widthBits));\n  document.getElementById('paths').textContent=[\n    transfers.join('     '),\n    frame.va!=null?'VA '+flowHex(frame.va,9)+(frame.pa!=null?' · PA '+flowHex(frame.pa,8):''):'',\n    frame.signals.length?frame.signals.join(' · '):''\n  ].filter(Boolean).join('\\n');\n  if(!flowContext)return;\n  const start=performance.now();\n  const board=flowBoard.getBoundingClientRect();\n  const scale=window.devicePixelRatio||1;\n  flowCanvas.width=Math.ceil(board.width*scale);\n  flowCanvas.height=Math.ceil(board.height*scale);\n  flowContext.scale(scale,scale);\n  function center(node){\n    const rect=node.getBoundingClientRect();\n    return [rect.left-board.left+rect.width/2,rect.top-board.top+rect.height/2];\n  }\n  const routes=[];\n  for(const bus of frame.segments){\n    if(!flowNodes[bus.driver]||!flowLines[bus.name])continue;\n    const [x,y]=center(flowNodes[bus.driver]);\n    const [,railY]=center(flowLines[bus.name]);\n    const targets=bus.receivers.map(name=>flowNodes[name]).filter(Boolean);\n    const positions=targets.length?targets.map(center):[[Math.min(x+38,board.width-8),railY]];\n    for(const [tx,ty] of positions){\n      const bend=tx===x?Math.min(x+14,board.width-8):tx;\n      routes.push({points:[[x,y],[x,railY],[bend,railY],[bend,ty],[tx,ty]],color:flowRails[bus.name][1]});\n    }\n  }\n  const animate=duration>0&&!matchMedia('(prefers-reduced-motion: reduce)').matches;\n  function draw(now){\n    const progress=animate?Math.min(1,(now-start)/duration):1;\n    flowContext.clearRect(0,0,board.width,board.height);\n    for(const {points,color} of routes){\n      flowContext.strokeStyle=color;\n      flowContext.globalAlpha=.78;\n      flowContext.lineWidth=2.5;\n      flowContext.beginPath();\n      points.forEach(([x,y],index)=>index?flowContext.lineTo(x,y):flowContext.moveTo(x,y));\n      flowContext.stroke();\n      const lengths=points.slice(1).map(([x,y],i)=>Math.hypot(x-points[i][0],y-points[i][1]));\n      let distance=progress*lengths.reduce((a,b)=>a+b,0);\n      for(let i=0;i<lengths.length;i++){\n        const length=lengths[i];\n        if(distance>length&&i<lengths.length-1){distance-=length;continue;}\n        const [x,y]=points[i], [tx,ty]=points[i+1], fraction=length?Math.min(1,distance/length):1;\n        flowContext.globalAlpha=1;\n        flowContext.fillStyle=color;\n        flowContext.shadowColor=color;\n        flowContext.shadowBlur=10;\n        flowContext.beginPath();\n        flowContext.arc(x+(tx-x)*fraction,y+(ty-y)*fraction,4.5,0,Math.PI*2);\n        flowContext.fill();\n        flowContext.shadowBlur=0;\n        break;\n      }\n    }\n    if(progress<1)flowAnimation=requestAnimationFrame(draw);\n  }\n  draw(start);\n}\nwindow.addEventListener('resize',()=>flowDraw(flowFrame,0));\n\nfunction paintWires(state, frames, speed){\n  clearTimeout(flowTimer);\n  const cpu=state.cpu;\n  const values={...cpu.registers,PC:cpu.pc,MAR:cpu.mar,MDR:cpu.mdr,\n    IR:cpu.ir.decoded?.mnemonic||cpu.ir.bytes.map(byte=>byte.toString(16).padStart(2,'0')).join(' '),\n    ALU:cpu.alu.result,MMU:state.mmu.fault?'Fallo de página':state.mmu.fifo.length+' marcos',\n    L1I:state.metrics.l1i.hits+' hits',L1D:state.metrics.l1d.hits+' hits',L2:state.metrics.l2.hits+' hits',\n    RAM:'256 B',SWAP:'512 B',KBD:state.io.keyboard.count+' bytes',LCD:'8 bytes'};\n  for(const [name,node] of Object.entries(flowNodes)){\n    node.lastElementChild.textContent=typeof values[name]==='number'?flowHex(values[name],['PC','MAR'].includes(name)?9:8):values[name]||'';\n  }\n  let queue=frames||[];\n  if(!queue.length&&state.lastEvent?.kind==='execution-control'&&flowFrame)return 0;\n  if(!queue.length&&state.lastEvent){\n    const e=state.lastEvent;\n    queue=[{...e,signals:Object.keys(e.signals).filter(name=>e.signals[name]),segments:e.segments.filter(bus=>bus.driver)}];\n  }\n  if(!queue.length){flowDraw(null,0);return 0;}\n  const transferFrames=queue.filter(frame=>frame.segments.some(bus=>bus.driver!=='UC')||frame.lookup||frame.kind==='page-fault');\n  if(speed==='fast'){\n    // The visual mode replays each event. Fast mode shows a recent transfer from the batch.\n    const frame=transferFrames.at(-1)||queue.at(-1);\n    flowDraw({...frame,cpuPhase:cpu.control.machine.phase},190);\n    return 0;\n  }\n  let phase=flowFrame?.cpuPhase;\n  queue=queue.map(frame=>{\n    phase=flowPhase(frame.kind)||phase;\n    return {...frame,cpuPhase:phase||cpu.control.machine.phase};\n  });\n  const animated=queue;\n  const interval=speed==='run'?150:speed==='instruction'?Math.min(170,Math.max(22,Math.floor(1300/animated.length))):240;\n  let index=0;\n  function play(){\n    flowDraw(animated[index++],Math.max(15,interval-10));\n    if(index<animated.length)flowTimer=setTimeout(play,interval);\n  }\n  play();\n  return animated.length*interval;\n}\n\n// Client recovery never resets or reloads the simulated machine.\nlet record=null,running=false,pendingAction=null,runMode='fast',catalog=[],editingId=null,deleteId=null;\nlet p2Flight=null,p2Ticket=0,p2RunTimer=null,p2LastReply=Date.now(),p2Problem='',p2Waiting=false,p2CatalogReady=false;\nfunction p2StopTimer(){clearTimeout(p2RunTimer);p2RunTimer=null;}\nfunction p2Label(){\n  const s=record&&record.state, age=Math.floor((Date.now()-p2LastReply)/1000);\n  let title='CONECTANDO',kind='waiting';\n  if(p2Problem){title='REQUIERE ATENCIÓN';kind='error';}\n  else if(s&&s.execution.mode==='halted'){title='FINALIZADO';kind='done';}\n  else if(s&&s.execution.mode==='error'){title='ERROR';kind='error';}\n  else if(p2Waiting){title='ESPERANDO TECLADO';}\n  else if(p2Flight){title=Date.now()-p2Flight.started>15000?'ESPERANDO RESPUESTA':'TRABAJANDO';kind='working';}\n  else if(running){title='TRABAJANDO';kind='working';}\n  else if(s){title=s.execution.mode==='running'?'LISTO PARA CONTINUAR':'EN PAUSA';kind='paused';}\n  const status=document.getElementById('status');status.textContent=title;status.dataset.kind=kind;\n  document.getElementById('health').textContent=s?\n    'Último ciclo confirmado: '+s.clock.cycle+' · Respuesta hace '+age+' s'+\n    (s.execution.mode==='running'&&!running&&!p2Flight?' · Pulsa Ejecutar rápido para continuar.':''):\n    'Consultando el estado guardado en la hoja…';\n  document.getElementById('error').textContent=p2Problem;\n  document.getElementById('recover').disabled=!!p2Flight;\n}\nfunction p2Call(method,args,onSuccess,replay){\n  if(p2Flight)return false;\n  p2Problem='';const ticket=++p2Ticket;\n  const flight=p2Flight={ticket,started:Date.now(),attempt:0,timer:null};\n  function fail(message){\n    if(!p2Flight||p2Flight.ticket!==ticket)return;\n    clearTimeout(flight.timer);p2Flight=null;running=false;p2Waiting=false;\n    pendingAction=null;p2StopTimer();\n    p2Problem=message+' El estado se conserva. Pulsa «Recuperar estado».';\n    p2Label();\n  }\n  function attempt(){\n    if(!p2Flight||p2Flight.ticket!==ticket)return;\n    const attemptId=++flight.attempt;\n    clearTimeout(flight.timer);\n    flight.timer=setTimeout(()=>{\n      if(!p2Flight||p2Flight.ticket!==ticket||flight.attempt!==attemptId)return;\n      // Dispatch carries epoch/sequence/revision: replay the IDENTICAL request only.\n      if(replay&&flight.attempt<2){attempt();return;}\n      fail('La hoja no respondió a tiempo.');\n    },45000);\n    const runner=google.script.run.withSuccessHandler(result=>{\n      if(!p2Flight||p2Flight.ticket!==ticket)return;\n      clearTimeout(flight.timer);p2Flight=null;p2LastReply=Date.now();\n      onSuccess(result);p2Label();\n    }).withFailureHandler(e=>{\n      if(!p2Flight||p2Flight.ticket!==ticket||flight.attempt!==attemptId)return;\n      const message=e&&e.message?e.message:String(e);\n      if(replay&&flight.attempt<2&&/BUSY|timeout|timed out|temporar|internal error/i.test(message)){\n        clearTimeout(flight.timer);flight.timer=setTimeout(attempt,1500);return;\n      }\n      fail(message);\n    });\n    runner[method](...args);\n  }\n  attempt();p2Label();return true;\n}\nfunction error(e){\n  p2Problem=e&&e.message?e.message:String(e);running=false;p2StopTimer();p2Label();\n}\nfunction show(r, action){\n  if(!r||!r.state){error('No se recibió un estado válido.');return;}\n  record=r;p2LastReply=Date.now();feedback('');\n  const s=r.state;\n  p2Waiting=!!(s.execution.pendingRequest&&s.execution.pendingRequest.stage==='io'&&\n    s.execution.pendingRequest.consume&&s.io.keyboard.count===0);\n  const animationTime=paintWires(s,r.flow,action);\n  document.getElementById('lcd').textContent=s.ram.bytes.slice(s.io.lcd.basePa,s.io.lcd.basePa+8)\n    .map(b=>b>=32&&b<=126?String.fromCharCode(b):' ').join('');\n  document.getElementById('details').textContent=JSON.stringify(s.cpu.registers)+'\\n'+s.clock.phase+\n    '\\nFIFO: '+s.mmu.fifo.join(',')+(s.mmu.fault?'\\nPAGE FAULT: '+JSON.stringify(s.mmu.fault):'');\n  if(['halted','error'].includes(s.execution.mode)||p2Waiting)running=false;\n  p2StopTimer();\n  if(pendingAction){\n    const action=pendingAction;pendingAction=null;\n    if(!['halted','error'].includes(s.execution.mode)||action==='reset')dispatch(action);\n  }else if(running){\n    if(runMode==='instruction'&&r.instructionComplete)running=false;\n    else p2RunTimer=setTimeout(()=>{if(running&&!p2Flight)dispatch(runMode);},runMode==='fast'?0:animationTime);\n  }\n  p2Label();p2EnsureCatalog();\n}\nfunction dispatch(action){\n  if(p2Flight||!record)return;\n  if((action==='step'||action==='instruction')&&record.state.execution.mode==='running'){\n    pendingAction=action;running=false;dispatch('pause');return;\n  }\n  if(action==='step'){running=false;p2StopTimer();}\n  if(action==='instruction'){running=true;runMode=action;}\n  if(['step','run','fast','instruction'].includes(action)&&!record.state.program.starts.length){\n    running=false;feedback('Carga un programa antes de ejecutar.');p2Label();return;\n  }\n  const request={action,epoch:record.epoch,sequence:record.sequence+1,expectedRevision:record.state.revision,limit:action==='fast'?64:8};\n  p2Call('P2_Dispatch',[request],r=>show(r,action),true);\n}\nfunction startInstruction(){if(!running)dispatch('instruction');}\nfunction startRun(mode){\n  if(p2Flight||!record)return;\n  if(record.state.execution.mode==='halted'){p2Label();return;}\n  running=true;runMode=mode||'fast';p2Waiting=false;p2StopTimer();dispatch(runMode);\n}\nfunction pause(){running=false;p2StopTimer();if(p2Flight){pendingAction='pause';return;}dispatch('pause');}\nfunction reset(){running=false;p2StopTimer();if(p2Flight){pendingAction='reset';return;}dispatch('reset');}\nfunction recoverState(){\n  if(p2Flight)return;\n  running=false;p2Waiting=false;p2CatalogReady=false;pendingAction=null;p2StopTimer();\n  p2Call('P2_Read',[],r=>{\n    if(r.state.execution.mode==='running')pendingAction='pause';show(r);\n  },true);\n}\nfunction change(action,payload){\n  if(p2Flight||!record)return;\n  running=false;p2StopTimer();\n  payload.expectedRevision=record.state.revision;\n  p2Call('P2_Change',[action,payload],show,false);\n}\nfunction loadDemo(){\n  if(p2Flight||!record)return;\n  if(!document.getElementById('demo').value){feedback('Selecciona un programa.');return;}\n  running=false;p2StopTimer();pendingAction=null;\n  p2Call('P2_LoadDemo',[document.getElementById('demo').value,record.state.revision],r=>{\n    const item=catalog.find(entry=>entry.id===document.getElementById('demo').value);\n    editingId=item?.editable?item.id:null;\n    document.getElementById('programName').value=item?.editable?item.name:'';\n    catalogSelection();\n    show(r);\n  },false);\n}\nfunction loadEditor(){\n  if(p2Flight||!record)return;\n  running=false;p2StopTimer();pendingAction=null;\n  p2Call('P2_LoadEditor',[record.state.revision],show,false);\n}\nfunction selectProgram(){\n  if(p2Flight||running)return;\n  const item=catalog.find(entry=>entry.id===document.getElementById('demo').value);\n  if(!item)return;\n  p2Call('P2_SelectProgram',[item.id],()=>{\n    editingId=item.editable?item.id:null;\n    document.getElementById('programName').value=item.editable?item.name:'';\n    catalogSelection();\n    feedback('Fuente copiada a la pestaña Editor. Edita desde A2.');\n  },false);\n}\nfunction verifyEditor(){\n  if(p2Flight||running)return;\n  p2Call('P2_VerifyEditor',[],r=>feedback(r.message),false);\n}\nfunction newProgram(){\n  if(p2Flight||running)return;\n  editingId=null;\n  const name=document.getElementById('programName');\n  name.value='';name.focus();\n  catalogSelection();\n  feedback('Escribe código en la pestaña Editor desde A2. Luego usa Guardar nuevo.');\n}\nfunction saveEditor(update){\n  if(p2Flight||running||update&&!editingId)return;\n  p2Call('P2_SaveEditor',[document.getElementById('programName').value,update?editingId:null],id=>{\n    editingId=id;\n    feedback('Guardado en el catálogo.');\n    refreshCatalog(id);\n  },false);\n}\nfunction catalogSelection(){\n  const selected=document.getElementById('demo').value;\n  document.getElementById('updateProgram').disabled=!editingId||editingId!==selected;\n  document.getElementById('deleteProgram').disabled=!catalog.some(entry=>entry.id===selected&&entry.editable);\n  deleteId=null;\n  document.getElementById('deleteConfirm').hidden=true;\n}\nfunction deleteProgram(){\n  if(p2Flight||running||document.getElementById('deleteProgram').disabled)return;\n  deleteId=document.getElementById('demo').value;\n  document.getElementById('deleteConfirm').hidden=false;\n}\nfunction confirmDelete(){\n  if(p2Flight||running||!deleteId)return;\n  const id=deleteId;\n  p2Call('P2_DeleteProgram',[id],()=>{\n    if(editingId===id)editingId=null;\n    catalogSelection();\n    feedback('Programa eliminado del catálogo.');\n    refreshCatalog();\n  },false);\n}\nfunction feedback(message){document.getElementById('feedback').textContent=message;}\nfunction typeText(){change('type',{text:document.getElementById('kbd').value});}\nfunction editRam(){\n  const pa=document.getElementById('pa').valueAsNumber,value=document.getElementById('byte').valueAsNumber;\n  if(!Number.isInteger(pa)||!Number.isInteger(value)){feedback('Escribe una dirección y un byte enteros.');return;}\n  change('editRam',{pa,value});\n}\nfunction editReference(){\n  const vpn=document.getElementById('vpn').valueAsNumber;\n  if(!record||!Number.isInteger(vpn)||vpn<0||vpn>15)return;\n  change('editPage',{vpn,referenced:!record.state.mmu.pages[vpn].referenced});\n}\nsetInterval(p2Label,1000);\nfunction p2EnsureCatalog(){if(!p2Flight&&!running&&!p2CatalogReady){p2CatalogReady=true;refreshCatalog();}}\nfunction refreshCatalog(selected){\n  if(p2Flight)return;\n  p2Call('P2_CatalogList',[],items=>{\n    catalog=items;\n    const list=document.getElementById('demo'),previous=selected||list.value;\n    list.replaceChildren();\n    for(const item of items){\n      const option=document.createElement('option');option.value=item.id;option.textContent=item.name;list.append(option);\n    }\n    if(items.some(item=>item.id===previous))list.value=previous;\n    catalogSelection();\n  },true);\n}\nrecoverState();\n\n</script>\n</body>\n</html>\n";}
 function onOpen(){P2_InstallMenu();}

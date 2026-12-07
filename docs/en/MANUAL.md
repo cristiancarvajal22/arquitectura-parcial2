@@ -30,7 +30,7 @@ Select a demo and click **Cargar programa**. The loader validates the entire sou
 
 An empty keyboard suspends the same IN instruction. Send characters and continue with **Siguiente instrucción** or **Continuo**. Input that exceeds queue capacity is rejected atomically.
 
-During every instruction, the CPU panel and trace reflect the confirmed state. Select Buscar, Decodificar, Ejecutar, or Guardar to review the same instruction. To update the detail tabs while paused, choose **Simulador P2 → Actualizar hojas de detalle**. Those tabs also refresh at HALT.
+Each instruction updates the CPU panel, the trace, and any memory, cache or peripheral view affected by its confirmed events. Select Buscar, Decodificar, Ejecutar, or Guardar to review the same instruction. The menu option **Simulador P2 → Actualizar hojas de detalle** redraws all views from the current state.
 
 ## Panels
 
@@ -62,7 +62,7 @@ This matches the team's RAM, keyboard, assembler and L2 modules. Older PA 240/24
 2. Use **Guardar nuevo** to create an entry. Select a program, choose **Abrir seleccionado**, and use **Guardar cambios** to persist an edit.
 3. **Cargar código** assembles the draft and **Cargar programa** assembles the saved version. Run one instruction at a time or continuously. Choose **Eliminar** and confirm to remove an entry.
 
-To change 7 × 5 to 8 × 4, enter 8 and 4 under **Multiplicación editable**, select **Cargar multiplicación**. AX is 32 at HALT. On an 8-bit CPU, results above 255 wrap modulo 256. You can save the variant as a new program.
+Under **Operaciones con dos números**, choose addition, subtraction, or multiplication, enter two integers from 0 to 255, and select **Cargar operación**. For 8 × 4, AX holds 32. Results are stored modulo 256. Advance through `STORE [300], AX` to write the result to virtual address 300. The CPU and RAM tab show the physical address and cell once the page is mapped. **Eventos de la instrucción** shows the transfers through MDR to RAM.
 
 In Echo, type up to eight printable ASCII characters, such as HOLA1234. Select **Enviar** and continue. The queue shows pending input and the LCD shows output.
 

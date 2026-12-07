@@ -41,6 +41,44 @@ test('Sheets setup, persistent load, actual OUT, render and coherent reset',()=>
 test('sidebar client script compiles and does not use blocking prompt',()=>{
  const {c}=environment();const html=c.P2_Sidebar();new vm.Script(html.match(/<script>([\s\S]*)<\/script>/)[1]);assert.ok(!html.includes('ui.prompt'));
 });
+test('instruction stepping projects RAM, MMU, cache, keyboard and LCD before HALT',()=>{
+ const {c,sheets}=environment();
+ c.P2_Setup();
+ let record=c.P2_Change('activate',{});
+ const source='IN AX, [KBD]\nSTORE [300], AX\nOUT [LCD], AX\nHALT';
+ record=c.P2_LoadEditor(record.state.revision,source);
+ assert.equal(c.P2_ReadEditor(),source);
+ record=c.P2_Change('type',{text:'U',expectedRevision:record.state.revision});
+ const get=(sheet,range)=>sheets.get(sheet).getRange(range).getValues()[0][0];
+ assert.equal(get('Teclado','B2'),1);
+ assert.equal(get('RAM','B36'),85);
+ for(let instruction=0;instruction<3;instruction++){
+  for(let batch=0;batch<10;batch++){
+   record=c.P2_Dispatch({action:'instruction',epoch:record.epoch,sequence:record.sequence+1,
+    expectedRevision:record.state.revision});
+   if(record.instructionComplete)break;
+  }
+  assert.equal(record.instructionComplete,true);
+  assert.equal(get('Teclado','B2'),0);
+  assert.notEqual(record.state.execution.mode,'halted');
+  if(instruction===1){
+   const write=record.state.execution.lastRamWrite;
+   const page=record.state.mmu.pages[9];
+   assert.equal(write.va,300);
+   assert.equal(write.pa,page.pfn*32+12);
+   assert.equal(get('MMU_P2_011','D15'),1);
+   assert.equal(get('RAM','F18'),85);
+   assert.equal(get('RAM',get('RAM','D18')),'55');
+   assert.equal(get('Caches','C3'),record.state.metrics.l1d.misses);
+  }
+ }
+ assert.equal(get('LCD_P2_023','A5'),'U');
+ assert.equal(get('RAM','J36'),85);
+ record=c.P2_Change('restart',{expectedRevision:record.state.revision});
+ assert.equal(record.state.clock.cycle,0);
+ assert.equal(get('RAM','A18'),'Sin STORE en esta ejecución');
+ assert.equal(get('LCD_P2_023','A5'),' ');
+});
 test('editor load rejects invalid source without changing persistent state',()=>{
  const {c}=environment();c.P2_Setup();let record=c.P2_Change('activate',{});const before=JSON.stringify(c.P2_Read());
  assert.throws(()=>c.P2_Change('load',{source:'MOV AX, 999',expectedRevision:record.state.revision}));assert.equal(JSON.stringify(c.P2_Read()),before);

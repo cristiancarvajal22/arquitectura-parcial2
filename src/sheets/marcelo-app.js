@@ -20,8 +20,22 @@ function P2_EnsureGrid(sheet,rows,columns){
   if(currentColumns<columns)sheet.insertColumnsAfter(currentColumns,columns-currentColumns);
 }
 function P2_Read(){return P2_Clock().read();}
-function P2_RefreshSheets(){var record=P2_Read();P2_Render(record.state);}
+// Keep projection writes in the same order as committed simulator commands.
+function P2_Projection(action){
+  var lock=LockService.getDocumentLock&&LockService.getDocumentLock();
+  if(!lock)return action();
+  if(!lock.tryLock(0))throw new Error('BUSY');
+  try{
+    var result=action();
+    SpreadsheetApp.flush();
+    return result;
+  }finally{lock.releaseLock();}
+}
+function P2_RefreshSheets(){return P2_Projection(function(){var record=P2_Read();P2_Render(record.state);});}
 function P2_Change(action,payload){
+  return P2_Projection(function(){return P2_CommitChange(action,payload);});
+}
+function P2_CommitChange(action,payload){
   var lock=LockService.getScriptLock();if(!lock.tryLock(0))throw new Error('BUSY');
   var store=clockPropertyStore(PropertiesService.getScriptProperties()),record,result;
   try{record=store.load();if(!record)throw new Error('Primero ejecuta P2_Setup.');
@@ -49,16 +63,19 @@ function P2_Change(action,payload){
     }else throw new Error('INVALID_ACTION');
     store.save(record);
   }finally{lock.releaseLock();}
-  P2_AppendEvents(result.events,record.epoch);P2_Render(record.state,result.events,action==='type');
+  P2_AppendEvents(result.events,record.epoch);
+  P2_Render(record.state,action==='load'||action==='restart'||action==='activate'?undefined:result.events);
   record.flow=P2_FlowFrames(result.events);
   return record;
 }
 function P2_Dispatch(request){
-  var output=P2_Clock().dispatch(request);
-  P2_AppendEvents(output.events,output.epoch);
-  P2_Render(output.state,output.events,request.action==='instruction'&&output.state.execution.mode!=='halted');
-  return {epoch:output.epoch,sequence:output.sequence,state:output.state,
-    instructionComplete:output.instructionComplete===true,flow:P2_FlowFrames(output.events)};
+  return P2_Projection(function(){
+    var output=P2_Clock().dispatch(request);
+    P2_AppendEvents(output.events,output.epoch);
+    P2_Render(output.state,request.action==='reset'?undefined:output.events);
+    return {epoch:output.epoch,sequence:output.sequence,state:output.state,
+      instructionComplete:output.instructionComplete===true,flow:P2_FlowFrames(output.events)};
+  });
 }
 function P2_WithCatalog(action) {
   var lock=LockService.getScriptLock();
@@ -130,16 +147,22 @@ function P2_DeleteProgram(id){
   });
 }
 function P2_SelectProgram(id){P2_WriteEditor(P2_GetProgram(id));}
-function P2_LoadDemo(id,expectedRevision){var source=P2_GetProgram(id);var record=P2_Change('load',{source:source,origin:0,expectedRevision:expectedRevision});P2_WriteEditor(source);return record;}
+function P2_LoadDemo(id,expectedRevision){
+  return P2_LoadEditor(expectedRevision,P2_GetProgram(id));
+}
 function P2_LoadEditor(expectedRevision,source){
-  return P2_Change('load',{source:source===undefined?P2_ReadEditor():source,origin:0,expectedRevision:expectedRevision});
+  return P2_Projection(function(){
+    var record=P2_CommitChange('load',{source:source===undefined?P2_ReadEditor():source,origin:0,expectedRevision:expectedRevision});
+    if(source!==undefined)P2_WriteEditor(record.state.program.source);
+    return record;
+  });
 }
 function P2_WriteEditor(source){var sheet=P2_EnsureSheet('Editor');sheet.getRange('A1').setValue('Ensamblador: una línea por celda; carga desde el panel');
   var rows=source.split('\n').map(function(line){return ["'"+line];});
   P2_EnsureGrid(sheet,rows.length+1,1);
   sheet.getRange(2,1,Math.max(1,sheet.getLastRow()-1),1).clearContent();
   sheet.getRange(2,1,rows.length,1).setNumberFormat('@').setValues(rows);sheet.setColumnWidth(1,650);}
-function P2_Render(state,events,cpuOnly){
+function P2_Render(state,events){
   var cpu=P2_EnsureSheet('CPU'),c=state.cpu;
   var registers=[['Registro','Decimal','Hexadecimal']];['AX','BX','CX','DX'].forEach(function(k){registers.push([k,c.registers[k],c.registers[k].toString(16).toUpperCase().padStart(2,'0')]);});
   [['PC',c.pc],['MAR',c.mar],['MDR',c.mdr]].forEach(function(x){registers.push([x[0],x[1],x[1].toString(16).toUpperCase().padStart(x[0]==='MDR'?2:3,'0')]);});
@@ -155,7 +178,14 @@ cpu.getRange('A1').setValue('Los Anunakis · Computadora de 8 bits');cpu.getRang
     return Array(5).fill(row[1]==='Z'?'#F2F2F2':'#D9EAD3');
   }));
   P2_RenderCpuFlow(cpu,state,events);
-  if(cpuOnly)return;
+  // Unchanged memory and peripheral views already describe the confirmed state.
+  var changed={}, locationChanged=false;
+  (events||[]).forEach(function(event){event.changes.forEach(function(change){
+    changed[change.path.split('.')[0]]=true;
+    if(/^execution\.lastRamWrite(\.|$)|^mmu\.pages\.\d+\.(pfn|present)$/.test(change.path))locationChanged=true;
+  });});
+  var full=!events;
+  if(full||changed.mmu||changed.execution){
   var mmu=P2_EnsureSheet('MMU_P2_011'),rows=mmuPageTableRows(state.mmu.pages).rows;
   mmu.getRange('A1').setValue('Tabla de páginas · estado activo');mmu.getRange('A2:D2').setValues([['Marcos reemplazables',7,'FIFO',state.mmu.fifo.join(' → ')]]);
   var fault=state.mmu.fault;mmu.getRange('A3:F3').setValues([fault?['PAGE FAULT',fault.vpn,'PFN',fault.victimPfn,fault.stage,fault.transferredBytes+'/32']:['Sin Page Fault','','','','','']]);
@@ -168,22 +198,21 @@ cpu.getRange('A1').setValue('Los Anunakis · Computadora de 8 bits');cpu.getRang
     ['Selección',fault&&pending?(pending.victim===null?'Marco libre':'Víctima FIFO'):'—']
   ]);
   mmu.getRange('A6:F21').setBackgrounds(state.mmu.pages.map(function(p){var color=p.pinned?'#FFF2CC':fault&&fault.vpn===p.vpn?'#F4CCCC':p.present?'#E2F0D9':'#F2F2F2';return Array(6).fill(color);}));
-  var ram=P2_EnsureSheet('RAM'),grid=[['PA'].concat(Array.from({length:16},function(_,i){return i.toString(16).toUpperCase();}))];
-  for(var row=0;row<16;row++)grid.push([(row*16).toString(16).toUpperCase().padStart(2,'0')].concat(state.ram.bytes.slice(row*16,row*16+16).map(function(b){return b.toString(16).toUpperCase().padStart(2,'0');})));
-  ram.getRange(1,1,17,17).setNumberFormat('@').setValues(grid);ram.setColumnWidths(1,17,44);
-  var decimal=[['PA decimal'].concat(Array.from({length:16},function(_,i){return '+'+i;}))];
-  for(var r=0;r<16;r++)decimal.push([r*16].concat(state.ram.bytes.slice(r*16,r*16+16)));
-  ram.getRange(21,1,17,17).setValues(decimal);
-  ram.getRange('A19').setValue('E0–E7 teclado · E8–EF LCD · F0–FF reservado');
+  mmu.getRange('A5:F5').setFontWeight('bold').setBackground('#243746').setFontColor('#FFFFFF');
+  }
+  if(full||changed.ram||locationChanged)P2_RenderRam(state,full||changed.ram,full||locationChanged);
+  if(full||changed.swap){
   var swap=P2_EnsureSheet('Swap'),swapRows=[['VPN'].concat(Array.from({length:32},function(_,i){return i;}))];
   P2_EnsureGrid(swap,17,33);
   state.swap.pages.forEach(function(page,vpn){swapRows.push([vpn].concat(page));});swap.getRange(1,1,17,33).setValues(swapRows);swap.setColumnWidths(1,33,38);
+  }
+  if(full||changed.caches||changed.metrics){
   var cache=P2_EnsureSheet('Caches'),rates=cacheMetricsRates(state.metrics),stats=[['Nivel','Hits','Misses','Hit rate']];
   ['l1i','l1d','l2'].forEach(function(k){stats.push([k.toUpperCase(),rates[k].hits,rates[k].misses,rates[k].hitRate]);});cache.getRange('A1:D4').setValues(stats);cache.getRange('D2:D4').setNumberFormat('0.00%');
   var lines=[['Línea','Válida','Tag','Dirty','B0','B1','B2','B3','B4','B5','B6','B7']];
   [['L1I',state.caches.l1i],['L1D',state.caches.l1d]].concat(state.caches.l2.lines.map(function(l,i){return ['L2-'+i,l];})).forEach(function(x){lines.push([x[0],x[1].valid?1:0,x[1].tag===null?'':x[1].tag,x[1].dirty?1:0].concat(x[1].bytes));});
   cache.getRange(6,1,7,12).setValues(lines);cache.getRange('A14:D14').setValues([['FIFO L2',state.caches.l2.fifo.join(' → '),'Page Faults',state.metrics.pageFaults]]);
-  var event=state.lastEvent,lookup=event&&event.lookup;
+  var event=(events||[]).slice().reverse().find(function(item){return item.lookup;})||state.lastEvent,lookup=event&&event.lookup;
   var lookupLevel=lookup?lookup.level.toUpperCase():'';
   var tag=lookup&&Number.isInteger(event.pa)?Math.floor(event.pa/8):null;
   var cacheLabel=lookup?lookupLevel+' '+lookup.outcome.toUpperCase():'—';
@@ -193,8 +222,12 @@ cpu.getRange('A1').setValue('Los Anunakis · Computadora de 8 bits');cpu.getRang
     var levelMatches=row[0]===lookupLevel||(lookupLevel==='L2'&&row[0].indexOf('L2-')===0);
     return Array(12).fill(lookup&&lookup.outcome==='hit'&&tag!==null&&levelMatches&&row[1]&&row[2]===tag?'#D9EAD3':'#FFFFFF');
   }));
-  lcdRenderSnapshot(state);P2_EnsureSheet('LCD_P2_023').getRange('A2').setValue('Video RAM · estado activo del simulador');
-  var k=KeyboardQueue.view(state),kbd=P2_EnsureSheet('Teclado');kbd.getRange('A1:B5').setValues([['Cola de teclado',"'"+k.text],['Cantidad',k.count],['Head',k.head],['Tail',k.tail],['Capacidad',8]]);
+  cache.getRange('A1:D1').setFontWeight('bold').setBackground('#243746').setFontColor('#FFFFFF');
+  }
+  if(full||changed.io){
+    lcdRenderSnapshot(state);P2_EnsureSheet('LCD_P2_023').getRange('A2').setValue('Video RAM · estado activo del simulador');
+    var k=KeyboardQueue.view(state),kbd=P2_EnsureSheet('Teclado');kbd.getRange('A1:B5').setValues([['Cola de teclado',"'"+k.text],['Cantidad',k.count],['Head',k.head],['Tail',k.tail],['Capacidad',8]]);
+  }
   var control=P2_EnsureSheet('Señales'),sigrows=[['Bit','Señal','Activa','Estado']];P2Machine.signals.forEach(function(k,i){sigrows.push([i,k,state.cpu.control.signals[k]?1:0,k.indexOf('En_')===0?(state.cpu.control.signals[k]?'Conduce':'High-Z'):'']);});
   control.getRange(1,1,sigrows.length,4).setValues(sigrows);
   var word=state.cpu.control.word;
@@ -203,7 +236,35 @@ cpu.getRange('A1').setValue('Los Anunakis · Computadora de 8 bits');cpu.getRang
   control.getRange(2,3,P2Machine.signals.length,1).setBackgrounds(sigrows.slice(1).map(function(row){
     return [row[2]?'#D9EAD3':'#F2F2F2'];
   }));
-  [cpu,mmu,cache,control].forEach(function(sh){sh.getRange(sh===mmu?'A5:F5':sh===cpu?'A4:C4':sh===cache?'A1:D1':'A1:D1').setFontWeight('bold').setBackground('#243746').setFontColor('#FFFFFF');});
+  cpu.getRange('A4:C4').setFontWeight('bold').setBackground('#243746').setFontColor('#FFFFFF');
+  control.getRange('A1:D1').setFontWeight('bold').setBackground('#243746').setFontColor('#FFFFFF');
+}
+function P2_RenderRam(state,writeBytes,markLocation){
+  var ram=P2_EnsureSheet('RAM');
+  var write=state.execution.lastRamWrite;
+  var page=write&&state.mmu.pages[Math.floor(write.va/32)];
+  var pa=page&&page.present?page.pfn*32+write.va%32:null;
+  var cell=pa===null?'':String.fromCharCode(66+pa%16)+(2+Math.floor(pa/16));
+  if(writeBytes){
+    var grid=[['PA'].concat(Array.from({length:16},function(_,i){return i.toString(16).toUpperCase();}))];
+    var decimal=[['PA decimal'].concat(Array.from({length:16},function(_,i){return '+'+i;}))];
+    for(var row=0;row<16;row++){
+      var start=row*16, bytes=state.ram.bytes.slice(start,start+16);
+      grid.push([start.toString(16).toUpperCase().padStart(2,'0')].concat(bytes.map(function(b){return b.toString(16).toUpperCase().padStart(2,'0');})));
+      decimal.push([start].concat(bytes));
+    }
+    ram.getRange(1,1,17,17).setNumberFormat('@').setValues(grid);
+    ram.getRange(21,1,17,17).setValues(decimal);
+    ram.setColumnWidths(1,17,44);
+    ram.getRange('A19').setValue('E0–E7 teclado · E8–EF LCD · F0–FF reservado');
+  }
+  ram.getRange('A18:G18').setValues([write?['Último STORE','VA '+write.va,
+    pa===null?'En Swap':'PA 0x'+pa.toString(16).toUpperCase().padStart(2,'0'),
+    cell,'Valor escrito',write.value,'0x'+write.value.toString(16).toUpperCase().padStart(2,'0')]:
+    ['Sin STORE en esta ejecución','','','','','','']]);
+  if(markLocation)ram.getRange(2,2,16,16).setBackgrounds(Array.from({length:16},function(_,row){
+    return Array.from({length:16},function(_,column){return row*16+column===pa?'#BBF7D0':'#FFFFFF';});
+  }));
 }
 function P2_AppendEvents(events,epoch){if(!events.length)return;var sheet=P2_EnsureSheet('Traza');
   P2_EnsureGrid(sheet,1,15);

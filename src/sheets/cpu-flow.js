@@ -152,6 +152,7 @@ function instructionHighlights(queue){
     if(phase==='decode'&&frame.instruction)score=5;
     if(phase==='execute'&&/evaluate-alu|memory-io|emit|page-fault/.test(frame.kind))score=4;
     if(phase==='store'&&transfers.length)score=5;
+    if(frame.kind==='memory-write-ram')score=6;
     if(!selected.has(phase)||score>selected.get(phase).score)selected.set(phase,{frame,score});
   }
   const highlights=phases.map(phase=>selected.get(phase)?.frame).filter(Boolean);

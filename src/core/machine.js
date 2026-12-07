@@ -175,6 +175,8 @@ var P2Machine = (function () {
     if(m.stage==='write-l2'){var hit=UnifiedL2.lookup(s.caches.l2,m.pa);lookup(s,m,'l2',hit.status,ctx);m.slot=hit.status==='hit'?hit.index:null;m.stage='write-ram';return false;}
     if(m.stage==='write-ram'){
       tx(s,ctx,[port('MDR','externalData',['cpu','mdr'],8),port('RAM','externalData',['ram','bytes',m.pa],8)],{En_MDR:true,Ld_RAM:true,Write:true,Mem_W:true},m.pa);
+      ctx.bytes=[s.cpu.mdr];
+      s.execution.lastRamWrite={va:m.va,pa:m.pa,value:s.cpu.mdr};
       var pg=s.mmu.pages[m.translation.vpn];pg.dirty=true;pg.referenced=true;
       if(s.caches.l1i.valid&&s.caches.l1i.tag===Math.floor(m.pa/8))s.caches.l1i=InstructionCache.invalidate(s.caches.l1i);
       m.stage='write-copy-l1';return false;

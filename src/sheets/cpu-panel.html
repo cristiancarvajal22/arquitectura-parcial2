@@ -76,6 +76,7 @@ summary{cursor:pointer;color:var(--dim);margin:5px 0}.details-group{margin-top:1
   </div>
   <p id="instructionStatus" class="instruction" aria-live="polite">Carga un programa para comenzar</p>
   <p id="instructionResult" class="subtle"></p>
+  <p id="ramWrite" class="subtle" aria-live="polite">RAM · sin escrituras en esta ejecución</p>
   <div class="phases" aria-label="Fases de esta instrucción"><button data-phase="fetch" onclick="inspectPhase('fetch')">Buscar</button><button data-phase="decode" onclick="inspectPhase('decode')">Decodificar</button><button data-phase="execute" onclick="inspectPhase('execute')">Ejecutar</button><button data-phase="store" onclick="inspectPhase('store')">Guardar</button></div>
   <div class="flow-navigation" aria-label="Recorrido de la instrucción">
     <button id="flowPrev" aria-label="Evento anterior" onclick="browseFlow(-1)" disabled>‹</button>

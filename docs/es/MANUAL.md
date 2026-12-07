@@ -32,7 +32,7 @@ Selecciona una demo y pulsa **Cargar programa**. El cargador valida el código c
 
 En Eco, ejecutar con la cola vacía deja pendiente la misma instrucción IN. Envía caracteres y continúa con **Siguiente instrucción** o **Continuo**. Una cola llena rechaza una entrada que no cabe sin aceptar una parte oculta.
 
-La CPU y Traza muestran el estado confirmado en cada instrucción. Pulsa Buscar, Decodificar, Ejecutar o Guardar para revisar la misma instrucción. Para actualizar las hojas de detalle durante una pausa, usa **Simulador P2 → Actualizar hojas de detalle**. También se actualizan al llegar a HALT.
+Cada instrucción actualiza la CPU, Traza y las hojas de memoria, caché o periféricos afectados por sus eventos confirmados. Pulsa Buscar, Decodificar, Ejecutar o Guardar para revisar la misma instrucción. **Simulador P2 → Actualizar hojas de detalle** vuelve a dibujar todas las vistas desde el estado actual.
 
 ## Leer los paneles
 
@@ -64,7 +64,7 @@ Este mapa coincide con RAM, teclado, ensamblador y caché L2 del equipo. Los eje
 2. Usa **Guardar nuevo** para crear una entrada. Selecciona un programa, pulsa **Abrir seleccionado** y usa **Guardar cambios** para persistir la edición.
 3. **Cargar código** ensambla el borrador y **Cargar programa** ensambla la versión guardada. Ejecuta por instrucción o en continuo. Para borrar una entrada, usa **Eliminar** y confirma.
 
-Para cambiar 7 × 5 por 8 × 4, escribe 8 y 4 en **Multiplicación editable**, pulsa **Cargar multiplicación**. Al finalizar, AX vale 32. En una CPU de 8 bits, los resultados mayores que 255 se muestran módulo 256. Puedes guardar la variante como programa nuevo.
+En **Operaciones con dos números**, elige suma, resta o multiplicación, escribe dos enteros entre 0 y 255 y pulsa **Cargar operación**. En 8 × 4, AX queda en 32. El resultado se guarda módulo 256. Avanza hasta `STORE [300], AX` para escribir el resultado en la dirección virtual 300. La CPU y la pestaña RAM indican la dirección física y la celda cuando la página está presente. **Eventos de la instrucción** muestra la transferencia por MDR hacia RAM.
 
 En Eco, escribe hasta ocho caracteres ASCII, por ejemplo HOLA1234. Pulsa **Enviar** y avanza. La cola muestra los caracteres pendientes y el LCD muestra los emitidos.
 

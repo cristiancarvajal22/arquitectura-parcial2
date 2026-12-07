@@ -110,6 +110,15 @@ function showProgram(state,epoch){
     if(target.top<bounds.top||target.bottom>bounds.bottom)list.scrollTop+=target.top-bounds.top-list.clientHeight/3;
   }
 }
+function showRamWrite(state){
+  const summary=document.getElementById('ramWrite'), write=state.execution.lastRamWrite;
+  if(!write){summary.textContent='RAM · sin escrituras en esta ejecución';return;}
+  const page=state.mmu.pages[Math.floor(write.va/32)];
+  const pa=page.present?page.pfn*32+write.va%32:null;
+  const location=pa===null?'página en Swap':
+    'PA '+flowHex(pa,8)+' · celda RAM!'+String.fromCharCode(66+pa%16)+(2+Math.floor(pa/16));
+  summary.textContent='RAM · STORE de '+write.value+' ('+flowHex(write.value,8)+') · VA '+write.va+' · '+location;
+}
 function show(r, action){
   if(!r||!r.state){error('No se recibió un estado válido.');return;}
   if(!record||record.epoch!==r.epoch){
@@ -121,6 +130,7 @@ function show(r, action){
   }
   record=r;p2LastReply=Date.now();feedback('');
   const s=r.state;
+  showRamWrite(s);
   p2Waiting=!!(s.execution.pendingRequest&&s.execution.pendingRequest.stage==='io'&&
     s.execution.pendingRequest.consume&&s.io.keyboard.count===0);
   const stopped=['halted','error'].includes(s.execution.mode)||p2Waiting;
@@ -292,8 +302,8 @@ function prepareArithmetic(){
   const expected=((raw%256)+256)%256;
   const source=op==='mul'
     ? ['MOV AX, 0','MOV BX, '+a,'MOV CX, '+b,'CMP CX, 0','JZ done',
-       'loop: ADD AX, BX','DEC CX','JNZ loop','done: HALT']
-    : ['MOV AX, '+a,'MOV BX, '+b,(op==='add'?'ADD':'SUB')+' AX, BX','HALT'];
+       'loop: ADD AX, BX','DEC CX','JNZ loop','done: STORE [300], AX','HALT']
+    : ['MOV AX, '+a,'MOV BX, '+b,(op==='add'?'ADD':'SUB')+' AX, BX','STORE [300], AX','HALT'];
   editingId=null;
   catalogSelection();
   const expression=a+' '+symbol+' '+b;

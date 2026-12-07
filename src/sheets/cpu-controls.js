@@ -28,6 +28,7 @@ function p2Label(){
   toggle.disabled=!(continuous||resumeAfterKeyboard)&&(!s||!!p2Flight||p2Waiting||s.execution.mode==='halted'||!s.program.starts.length);
   document.getElementById('sendKeyboard').disabled=!s||!!keyboardPending||s.io.keyboard.count===8;
   document.getElementById('loadProgram').disabled=!!p2Flight||!catalog.length;
+  document.getElementById('loadArithmetic').disabled=!s||!!p2Flight;
   document.getElementById('restartProgram').disabled=!s||!s.program.starts.length||pendingAction==='restart';
 }
 function p2Call(method,args,onSuccess,replay){
@@ -139,8 +140,10 @@ function show(r, action){
       document.getElementById('instructionResult').textContent=p2Waiting?'IN en espera. Envía caracteres para continuar.':
         [changes.join(' · '),s.execution.mode==='halted'?'Programa finalizado':'Siguiente PC: '+flowHex(s.cpu.pc,9)].filter(Boolean).join(' · ');
       paintWires(s,instructionFrames,action);
-      instructionFrames=[];
-      instructionBefore=null;
+      if(r.instructionComplete||s.execution.mode==='error'){
+        instructionFrames=[];
+        instructionBefore=null;
+      }
     }
   }else if(action!=='pause'&&action!=='type'){
     paintWires(s,r.flow,action);
@@ -243,10 +246,14 @@ function loadDemo(){
     show(r);
   },false);
 }
-function loadEditor(message){
+function loadEditor(message,onLoaded){
   if(p2Flight||!record)return;
   running=false;continuous=false;resumeAfterKeyboard=false;p2StopTimer();pendingAction=null;
-  p2Call('P2_LoadEditor',[record.state.revision,editorSource()],r=>{show(r);if(message)feedback(message);},false);
+  p2Call('P2_LoadEditor',[record.state.revision,editorSource()],r=>{
+    show(r);
+    if(message)feedback(message);
+    if(onLoaded)onLoaded();
+  },false);
 }
 function editorSource(){return document.getElementById('source').value;}
 function selectProgram(){
@@ -270,21 +277,31 @@ function newProgram(){
   document.getElementById('source').value='';
   feedback('Escribe el código y pulsa Guardar nuevo.');
 }
-function prepareMultiply(){
-  if(p2Flight||running)return;
-  const a=document.getElementById('factorA').valueAsNumber;
-  const b=document.getElementById('factorB').valueAsNumber;
+function prepareArithmetic(){
+  if(p2Flight||!record)return;
+  const a=document.getElementById('operandA').valueAsNumber;
+  const b=document.getElementById('operandB').valueAsNumber;
+  const info=document.getElementById('arithmeticInfo');
   if(![a,b].every(value=>Number.isInteger(value)&&value>=0&&value<=255)){
-    feedback('Escribe dos enteros entre 0 y 255.');return;
+    info.textContent='Escribe dos enteros entre 0 y 255.';return;
   }
+  const op=document.getElementById('arithmeticOperation').value;
+  const symbol={add:'+',sub:'−',mul:'×'}[op];
+  const name={add:'Suma',sub:'Resta',mul:'Multiplicación'}[op];
+  const raw=op==='add'?a+b:op==='sub'?a-b:a*b;
+  const expected=((raw%256)+256)%256;
+  const source=op==='mul'
+    ? ['MOV AX, 0','MOV BX, '+a,'MOV CX, '+b,'CMP CX, 0','JZ done',
+       'loop: ADD AX, BX','DEC CX','JNZ loop','done: HALT']
+    : ['MOV AX, '+a,'MOV BX, '+b,(op==='add'?'ADD':'SUB')+' AX, BX','HALT'];
   editingId=null;
   catalogSelection();
-  document.getElementById('programName').value='Multiplicación '+a+' × '+b;
-  document.getElementById('source').value=[
-    'MOV AX, 0','MOV BX, '+a,'MOV CX, '+b,'MOV DX, 0','CMP CX, 0','JZ done',
-    'loop: ADD AX, BX','INC DX','DEC CX','CMP CX, 0','JNZ loop','done: STORE [300], AX','HALT'
-  ].join('\n');
-  loadEditor('Resultado esperado en AX: '+(a*b%256)+'. Pulsa Siguiente instrucción.');
+  const expression=a+' '+symbol+' '+b;
+  document.getElementById('programName').value=name+' '+expression;
+  document.getElementById('source').value=source.join('\n');
+  info.textContent='Cargando '+expression+'…';
+  const result=expression+' = '+raw+' · AX esperado: '+expected+(raw!==expected?' (8 bits)':'');
+  loadEditor('',()=>{info.textContent=result+(op==='mul'?' · Se ejecuta con sumas repetidas.':'')+' Pulsa Siguiente instrucción.';});
 }
 function saveEditor(update){
   if(p2Flight||running||update&&!editingId)return;

@@ -55,6 +55,8 @@ textarea{width:100%;min-height:145px;resize:vertical;background:#111f2a;color:va
 .wire i{position:relative;display:block;width:100%;height:3px;background:currentColor;margin:4px 0}
 .wire i:after{content:'';position:absolute;right:0;top:-4px;border-left:9px solid currentColor;border-top:5px solid transparent;border-bottom:5px solid transparent}
 .wire i:before{content:'';position:absolute;top:-2px;width:7px;height:7px;border-radius:50%;background:white;box-shadow:0 0 9px currentColor;animation:byte-travel .38s ease-out both}
+.flow-navigation{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:6px;margin:8px 0}
+.flow-navigation select{width:100%;text-overflow:ellipsis}
 @keyframes byte-travel{from{left:0}to{left:calc(100% - 9px)}}@media(prefers-reduced-motion:reduce){.wire i:before{animation:none;left:calc(100% - 9px)}}
 @media(max-width:500px){#wordBits{grid-template-columns:repeat(5,minmax(0,1fr))}}
 summary{cursor:pointer;color:var(--dim);margin:5px 0}.details-group{margin-top:10px}
@@ -75,6 +77,11 @@ summary{cursor:pointer;color:var(--dim);margin:5px 0}.details-group{margin-top:1
   <p id="instructionStatus" class="instruction" aria-live="polite">Carga un programa para comenzar</p>
   <p id="instructionResult" class="subtle"></p>
   <div class="phases" aria-label="Fases de esta instrucción"><button data-phase="fetch" onclick="inspectPhase('fetch')">Buscar</button><button data-phase="decode" onclick="inspectPhase('decode')">Decodificar</button><button data-phase="execute" onclick="inspectPhase('execute')">Ejecutar</button><button data-phase="store" onclick="inspectPhase('store')">Guardar</button></div>
+  <div class="flow-navigation" aria-label="Recorrido de la instrucción">
+    <button id="flowPrev" aria-label="Evento anterior" onclick="browseFlow(-1)" disabled>‹</button>
+    <select id="flowEvents" aria-label="Eventos de la instrucción" onchange="selectFlow(this.value)" disabled><option>Eventos de la instrucción</option></select>
+    <button id="flowNext" aria-label="Evento siguiente" onclick="browseFlow(1)" disabled>›</button>
+  </div>
   <div id="transfer"></div>
   <div id="frame"></div><div id="paths"></div>
   <section class="loaded-source" aria-labelledby="loadedHeading">
@@ -102,9 +109,13 @@ summary{cursor:pointer;color:var(--dim);margin:5px 0}.details-group{margin-top:1
   <pre id="lcd" aria-label="LCD">        </pre>
   <form class="fields" onsubmit="event.preventDefault();typeText()"><input id="kbd" aria-label="Texto para el teclado" maxlength="8" placeholder="Ej. HOLA1234"><button id="sendKeyboard" type="submit">Enviar</button></form>
   <p id="keyboardQueue" class="subtle"></p><p id="keyboardNote" role="status"></p>
-  <details><summary>Multiplicación editable</summary>
-    <div class="fields"><input id="factorA" aria-label="Primer factor" type="number" min="0" max="255" value="7"><span>×</span><input id="factorB" aria-label="Segundo factor" type="number" min="0" max="255" value="5"></div>
-    <div class="actions"><button onclick="prepareMultiply()">Cargar multiplicación</button></div>
+  <details open><summary>Operaciones con dos números</summary>
+    <form onsubmit="event.preventDefault();prepareArithmetic()">
+      <div class="fields"><select id="arithmeticOperation" aria-label="Operación"><option value="add">Suma (+)</option><option value="sub">Resta (−)</option><option value="mul">Multiplicación (×)</option></select></div>
+      <div class="fields"><input id="operandA" aria-label="Primer número" placeholder="Primer número" type="number" min="0" max="255" step="1" required><input id="operandB" aria-label="Segundo número" placeholder="Segundo número" type="number" min="0" max="255" step="1" required></div>
+      <div class="actions"><button id="loadArithmetic" type="submit">Cargar operación</button></div>
+    </form>
+    <p id="arithmeticInfo" class="subtle" role="status">Elige una operación e ingresa dos enteros de 0 a 255.</p>
   </details>
   <details id="programEditor"><summary>Editor ASM y catálogo</summary>
   <div class="actions"><button onclick="selectProgram()">Abrir seleccionado</button><button onclick="newProgram()">Nuevo</button></div>

@@ -231,6 +231,9 @@ function P2_FlowFrames(events){
   return (events||[]).filter(function(event){return event.kind!=='execution-control';}).map(function(event){
     return {cycle:event.cycle,kind:event.kind,va:event.va,pa:event.pa,lookup:event.lookup||null,
       controlWord:event.controlWord,bytes:event.bytes,
+      values:event.changes.filter(function(change){
+        return /^cpu\.(registers\.[A-Z]+|pc|mar|mdr|alu\.(a|b|result|operation))$/.test(change.path);
+      }),
       instruction:event.kind==='cpu-fetch-decode'?(event.changes.find(function(change){
         return change.path==='cpu.ir.decoded';
       })||{}).after||null:null,

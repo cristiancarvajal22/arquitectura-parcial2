@@ -29,8 +29,12 @@ function P2_Change(action,payload){
     if(action==='activate'){
       if(record.state.execution.pendingRequest)throw new Error('BUSY');
       record.state=P2Machine.create(P2Machine.profile(true));record.epoch++;record.sequence=0;record.receipt=null;result={state:record.state,events:[]};
-    }else if(action==='load'){
-      result=P2Machine.load(record.state,payload.source,payload.origin||0);
+    }else if(action==='load'||action==='restart'){
+      var loaded=record.state.program;
+      if(action==='restart'&&!loaded.starts.length)throw new Error('Carga un programa antes de reiniciar.');
+      var source=action==='restart'?loaded.source:payload.source;
+      var origin=action==='restart'?loaded.origin:payload.origin||0;
+      result=P2Machine.load(record.state,source,origin,true);
       if(result.status==='rejected')throw new Error(JSON.stringify(result.error));
       record.state=result.state;record.epoch++;record.sequence=0;record.receipt=null;
     }else if(action==='type'){

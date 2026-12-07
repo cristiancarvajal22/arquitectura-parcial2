@@ -42,6 +42,11 @@ textarea{width:100%;min-height:145px;resize:vertical;background:#111f2a;color:va
 .bit b{font-size:14px}.bit small{font-size:8px;max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .instruction{font:700 17px/1.45 ui-monospace,monospace;margin:10px 0 2px;color:var(--text)}
 #instructionResult{min-height:22px}
+.loaded-source{margin-top:14px}
+#programListing{list-style:none;margin:8px 0 0;padding:4px;max-height:180px;overflow:auto;background:#101e29;border:1px solid var(--line);border-radius:6px;font:12px/1.5 ui-monospace,monospace}
+#programListing li{display:grid;grid-template-columns:3ch 6ch minmax(0,1fr);gap:8px;padding:3px 6px;border-left:3px solid transparent}
+#programListing span{color:var(--dim)}#programListing code{white-space:pre-wrap;overflow-wrap:anywhere}
+#programListing .current{border-color:var(--cyan);background:#153d4d}#programListing .last{border-color:var(--gold)}
 .transfer{display:grid;grid-template-columns:minmax(0,1fr) minmax(95px,1.15fr) minmax(0,1fr);align-items:center;gap:8px;margin:8px 0 12px}
 .terminal{display:grid;justify-items:center;min-width:0;padding:10px 4px;border:1px solid currentColor;border-radius:7px}
 .terminal small,.wire small{font-size:11px;color:var(--dim)}.terminal b{overflow-wrap:anywhere}.terminal.sender{color:var(--gold)}.terminal.receiver{color:var(--cyan)}
@@ -65,12 +70,17 @@ summary{cursor:pointer;color:var(--dim);margin:5px 0}.details-group{margin-top:1
   <div class="actions">
     <button class="primary" id="nextInstruction" onclick="startInstruction()">Siguiente instrucción</button>
     <button id="runToggle" onclick="toggleRun()">Continuo</button>
+    <button id="restartProgram" onclick="reset()">Reiniciar</button>
   </div>
   <p id="instructionStatus" class="instruction" aria-live="polite">Carga un programa para comenzar</p>
   <p id="instructionResult" class="subtle"></p>
   <div class="phases" aria-label="Fases de esta instrucción"><button data-phase="fetch" onclick="inspectPhase('fetch')">Buscar</button><button data-phase="decode" onclick="inspectPhase('decode')">Decodificar</button><button data-phase="execute" onclick="inspectPhase('execute')">Ejecutar</button><button data-phase="store" onclick="inspectPhase('store')">Guardar</button></div>
   <div id="transfer"></div>
   <div id="frame"></div><div id="paths"></div>
+  <section class="loaded-source" aria-labelledby="loadedHeading">
+    <h2 id="loadedHeading">Código cargado <small class="subtle">· cian: siguiente · dorado: última</small></h2>
+    <ol id="programListing"></ol>
+  </section>
   <details><summary>Diagrama completo de CPU y buses</summary>
   <div id="board" aria-label="Diagrama de buses y buffers de la CPU">
     <div class="nodes" id="core"></div>
@@ -87,7 +97,7 @@ summary{cursor:pointer;color:var(--dim);margin:5px 0}.details-group{margin-top:1
 <aside class="card">
   <h2>Programas ASM</h2>
   <div class="fields"><select id="demo" aria-label="Programa del catálogo" onchange="catalogSelection()"></select></div>
-  <div class="actions"><button id="loadProgram" onclick="loadDemo()">Cargar / reiniciar programa</button></div>
+  <div class="actions"><button id="loadProgram" onclick="loadDemo()">Cargar programa</button></div>
   <h2>Teclado y LCD</h2>
   <pre id="lcd" aria-label="LCD">        </pre>
   <form class="fields" onsubmit="event.preventDefault();typeText()"><input id="kbd" aria-label="Texto para el teclado" maxlength="8" placeholder="Ej. HOLA1234"><button id="sendKeyboard" type="submit">Enviar</button></form>
@@ -107,7 +117,7 @@ summary{cursor:pointer;color:var(--dim);margin:5px 0}.details-group{margin-top:1
   <p id="feedback" aria-live="polite"></p>
   <details class="details-group"><summary>Configuración y memoria</summary>
     <div class="fields"><label for="pace">Pausa entre instrucciones</label><select id="pace"><option value="500">0,5 s</option><option value="900" selected>0,9 s</option><option value="1600">1,6 s</option></select></div>
-    <div class="actions"><button onclick="dispatch('step')">1 micropaso</button><button onclick="reset()">Reiniciar</button></div>
+    <div class="actions"><button onclick="dispatch('step')">1 micropaso</button></div>
     <div class="actions"><button onclick="change('activate',{})">Activar configuración del equipo</button><button id="recover" onclick="recoverState()">Recuperar estado</button></div>
     <div class="fields"><input id="vpn" aria-label="Página virtual" type="number" min="0" max="15" value="0"><button onclick="editReference()">Alternar Reference</button></div>
     <div class="fields"><input id="pa" aria-label="Dirección física" type="number" min="0" max="223" placeholder="Dirección física"><input id="byte" aria-label="Byte decimal" type="number" min="0" max="255" placeholder="Byte decimal"><button onclick="editRam()">Editar RAM</button></div>

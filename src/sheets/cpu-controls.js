@@ -1,6 +1,7 @@
 // Client recovery never resets or reloads the simulated machine.
 let record=null,running=false,continuous=false,pendingAction=null,catalog=[],editingId=null,deleteId=null;
 let instructionFrames=[], instructionBefore=null, keyboardPending=null, resumeAfterKeyboard=false;
+let listedProgram=null, listedEpoch=null, listingRows=new Map(), lastAddress=null;
 let p2Flight=null,p2Ticket=0,p2RunTimer=null,p2LastReply=Date.now(),p2Problem='',p2Waiting=false,p2CatalogReady=false;
 function p2StopTimer(){clearTimeout(p2RunTimer);p2RunTimer=null;}
 function p2Label(){
@@ -27,6 +28,7 @@ function p2Label(){
   toggle.disabled=!(continuous||resumeAfterKeyboard)&&(!s||!!p2Flight||p2Waiting||s.execution.mode==='halted'||!s.program.starts.length);
   document.getElementById('sendKeyboard').disabled=!s||!!keyboardPending||s.io.keyboard.count===8;
   document.getElementById('loadProgram').disabled=!!p2Flight||!catalog.length;
+  document.getElementById('restartProgram').disabled=!s||!s.program.starts.length||pendingAction==='restart';
 }
 function p2Call(method,args,onSuccess,replay){
   if(p2Flight)return false;
@@ -71,11 +73,48 @@ function p2Call(method,args,onSuccess,replay){
 function error(e){
   p2Problem=e&&e.message?e.message:String(e);running=false;p2StopTimer();p2Label();
 }
+function instructionAddress(cpu){
+  const machine=cpu.control.machine;
+  return machine.phase==='fetch'&&machine.stage==='address'&&!cpu.ir.loadedBytes?cpu.pc:machine.instructionStart;
+}
+function showProgram(state,epoch){
+  const program=state.program, list=document.getElementById('programListing');
+  if(listedProgram!==program.source||listedEpoch!==epoch){
+    listedProgram=program.source;
+    listedEpoch=epoch;
+    listingRows=new Map();
+    list.replaceChildren();
+    const source=program.source.split(/\r?\n/);
+    for(const entry of program.sourceMap){
+      const row=document.createElement('li'), line=document.createElement('span'),
+        address=document.createElement('span'), code=document.createElement('code');
+      line.textContent=entry.line;
+      address.textContent=flowHex(entry.address,9);
+      code.textContent=source[entry.line-1]||'';
+      row.append(line,address,code);
+      list.append(row);
+      listingRows.set(entry.address,row);
+    }
+  }
+  const next=state.execution.mode==='halted'?null:instructionAddress(state.cpu);
+  for(const [address,row] of listingRows){
+    row.classList.toggle('current',address===next);
+    row.classList.toggle('last',address===lastAddress);
+    if(address===next)row.setAttribute('aria-current','step');
+    else row.removeAttribute('aria-current');
+  }
+  const row=listingRows.get(next??lastAddress);
+  if(row){
+    const bounds=list.getBoundingClientRect(), target=row.getBoundingClientRect();
+    if(target.top<bounds.top||target.bottom>bounds.bottom)list.scrollTop+=target.top-bounds.top-list.clientHeight/3;
+  }
+}
 function show(r, action){
   if(!r||!r.state){error('No se recibió un estado válido.');return;}
   if(!record||record.epoch!==r.epoch){
     instructionFrames=[];
     instructionBefore=null;
+    lastAddress=null;
     document.getElementById('instructionStatus').textContent=r.state.program.starts.length?'Programa cargado':'Carga un programa para comenzar';
     document.getElementById('instructionResult').textContent='';
   }
@@ -90,6 +129,7 @@ function show(r, action){
       const decoded=instructionFrames.find(frame=>frame.instruction)?.instruction||s.cpu.ir.decoded;
       const count=s.cpu.control.machine.sequence+(s.execution.mode==='halted'?1:0);
       const start=instructionBefore?.address;
+      if(r.instructionComplete)lastAddress=start;
       const sourceLine=s.program.sourceMap.find(row=>row.address===start)?.line;
       const source=sourceLine?s.program.source.split(/\r?\n/)[sourceLine-1].trim():'';
       const previous=instructionBefore?.registers||{};
@@ -105,6 +145,7 @@ function show(r, action){
   }else if(action!=='pause'&&action!=='type'){
     paintWires(s,r.flow,action);
   }
+  showProgram(s,r.epoch);
   document.getElementById('lcd').textContent=s.ram.bytes.slice(s.io.lcd.basePa,s.io.lcd.basePa+8)
     .map(b=>b>=32&&b<=126?String.fromCharCode(b):' ').join('');
   document.getElementById('details').textContent=JSON.stringify(s.cpu.registers)+'\n'+s.clock.phase+
@@ -119,7 +160,8 @@ function show(r, action){
   p2StopTimer();
   if(pendingAction){
     const action=pendingAction;pendingAction=null;
-    if(action==='reset'||action==='pause'&&s.execution.mode==='running')dispatch(action);
+    if(action==='restart')reset();
+    else if(action==='reset'||action==='pause'&&s.execution.mode==='running')dispatch(action);
     else if(action!=='pause')dispatch(action);
   }else if(running){
     if(r.instructionComplete&&!continuous)running=false;
@@ -141,8 +183,7 @@ function dispatch(action){
   if(action==='instruction'){
     running=true;
     const cpu=record.state.cpu;
-    if(!instructionBefore)instructionBefore={address:cpu.control.machine.phase==='fetch'&&
-      cpu.control.machine.stage==='address'&&!cpu.ir.loadedBytes?cpu.pc:cpu.control.machine.instructionStart,registers:cpu.registers};
+    if(!instructionBefore)instructionBefore={address:instructionAddress(cpu),registers:cpu.registers};
   }
   if(['step','run','fast','instruction'].includes(action)&&!record.state.program.starts.length){
     running=false;feedback('Carga un programa antes de ejecutar.');p2Label();return;
@@ -166,7 +207,16 @@ function pause(){
   if(record?.state.execution.mode==='running')dispatch('pause');
   p2Label();
 }
-function reset(){running=false;continuous=false;p2StopTimer();if(p2Flight){pendingAction='reset';return;}dispatch('reset');}
+function reset(){
+  if(!record?.state.program.starts.length)return;
+  running=false;continuous=false;resumeAfterKeyboard=false;keyboardPending=null;p2StopTimer();
+  if(p2Flight){pendingAction='restart';p2Label();return;}
+  change('restart',{},()=>{
+    document.getElementById('kbd').value='';
+    keyboardNote('');
+    feedback('Programa reiniciado. Ciclo 0.');
+  });
+}
 function recoverState(){
   if(p2Flight)return;
   running=false;continuous=false;resumeAfterKeyboard=false;p2Waiting=false;p2CatalogReady=false;pendingAction=null;p2StopTimer();

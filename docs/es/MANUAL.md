@@ -18,7 +18,7 @@ Responsable: Marcelo · tarea #38.
 El motor permanece bloqueado si el perfil tiene estado `proposal`. La activación selecciona explícitamente el perfil `team-integration-40-v1`; no modifica los ejemplos históricos del contrato.
 
 ## Cargar y ejecutar
-Abre **Simulador P2 → Abrir CPU visual**. Pulsa **Siguiente instrucción** para avanzar hasta el siguiente límite de instrucción, HALT o espera de teclado. La animación presenta los eventos representativos de la instrucción y enciende los bits reales de la micropalabra. **Continuo por instrucciones** repite ese avance con una pausa de 0,5, 1 o 2 segundos. En **Configuración y memoria** puedes avanzar un micropaso, reiniciar o recuperar la conexión.
+Abre **Simulador P2 → Abrir CPU visual**. Pulsa **Siguiente instrucción** para avanzar hasta el siguiente límite de instrucción, HALT o espera de teclado. La animación presenta los eventos representativos de la instrucción y enciende los bits reales de la micropalabra. **Continuo** repite ese avance con la pausa elegida en Configuración y memoria. En **Configuración y memoria** puedes avanzar un micropaso, reiniciar o recuperar la conexión.
 
 Selecciona una demo y pulsa **Cargar programa**. El cargador valida el código completo, conserva el mapa entre líneas y direcciones, y rechaza código en la página de E/S o saltos a direcciones que no inician una instrucción.
 
@@ -30,7 +30,9 @@ Selecciona una demo y pulsa **Cargar programa**. El cargador valida el código c
 | Eco | Cargar; escribir ABCDEFGH y enviar al teclado; ejecutar | LCD=ABCDEFGH; cola vacía; cursor 0 |
 | Accesos dispersos | Cargar y ejecutar | DX=71; fallos de página, FIFO y guardados de víctimas Dirty visibles |
 
-En Eco, ejecutar con la cola vacía deja pendiente la misma instrucción IN. Envía caracteres y continúa con **Siguiente instrucción** o **Continuo por instrucciones**. Una cola llena rechaza una entrada que no cabe sin aceptar una parte oculta.
+En Eco, ejecutar con la cola vacía deja pendiente la misma instrucción IN. Envía caracteres y continúa con **Siguiente instrucción** o **Continuo**. Una cola llena rechaza una entrada que no cabe sin aceptar una parte oculta.
+
+La CPU y Traza muestran el estado confirmado en cada instrucción. Pulsa Buscar, Decodificar, Ejecutar o Guardar para revisar la misma instrucción. Para actualizar las hojas de detalle durante una pausa, usa **Simulador P2 → Actualizar hojas de detalle**. También se actualizan al llegar a HALT.
 
 ## Leer los paneles
 
@@ -59,10 +61,10 @@ Este mapa coincide con RAM, teclado, ensamblador y caché L2 del equipo. Los eje
 
 ## Administrar programas
 1. Pulsa **Nuevo** y escribe el nombre y el código ASM en el panel. **Verificar Editor** muestra el tamaño en bytes o los errores por línea.
-2. Usa **Guardar nuevo** para crear una entrada. Selecciona un programa, pulsa **Abrir en Editor** y usa **Guardar cambios** para persistir la edición.
-3. **Cargar Editor** ensambla el borrador y **Cargar programa** ensambla la versión guardada. Ejecuta por instrucción o en continuo. Para borrar una entrada, usa **Eliminar** y confirma.
+2. Usa **Guardar nuevo** para crear una entrada. Selecciona un programa, pulsa **Abrir seleccionado** y usa **Guardar cambios** para persistir la edición.
+3. **Cargar código** ensambla el borrador y **Cargar programa** ensambla la versión guardada. Ejecuta por instrucción o en continuo. Para borrar una entrada, usa **Eliminar** y confirma.
 
-Para cambiar 7 × 5 por 8 × 4, escribe 8 y 4 en **Multiplicación editable**, pulsa **Preparar código** y luego **Cargar Editor**. Al finalizar, AX vale 32. En una CPU de 8 bits, los resultados mayores que 255 se muestran módulo 256. Puedes guardar la variante como programa nuevo.
+Para cambiar 7 × 5 por 8 × 4, escribe 8 y 4 en **Multiplicación editable**, pulsa **Cargar multiplicación**. Al finalizar, AX vale 32. En una CPU de 8 bits, los resultados mayores que 255 se muestran módulo 256. Puedes guardar la variante como programa nuevo.
 
 En Eco, escribe hasta ocho caracteres ASCII, por ejemplo HOLA1234. Pulsa **Enviar** y avanza. La cola muestra los caracteres pendientes y el LCD muestra los emitidos.
 

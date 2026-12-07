@@ -18,7 +18,7 @@ fs.mkdirSync(path.join(root,'dist'),{recursive:true});
 const target=path.join(root,'dist/SimuladorP2.gs');
 const publicFunctions=['P2_Setup','P2_OpenControls','P2_Read','P2_Change','P2_Dispatch',
  'P2_LoadDemo','P2_LoadEditor','P2_CatalogList','P2_SelectProgram','P2_VerifyEditor',
- 'P2_SaveEditor','P2_DeleteProgram','P2_OpenCpu','P2_GetProgram'];
+ 'P2_SaveEditor','P2_DeleteProgram','P2_OpenCpu','P2_GetProgram','P2_RefreshSheets'];
 const facade=publicFunctions.map(name=>
  'function '+name+'() { return P2BoundProject.'+name+'.apply(null, arguments); }').join('\n');
 const bound='/** Paquete P2 aislado de las vistas MMU y LCD existentes. */\n'+

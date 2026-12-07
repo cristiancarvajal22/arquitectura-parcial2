@@ -1,6 +1,6 @@
 // Client recovery never resets or reloads the simulated machine.
 let record=null,running=false,continuous=false,pendingAction=null,catalog=[],editingId=null,deleteId=null;
-let instructionFrames=[], replayUntil=0;
+let instructionFrames=[], instructionBefore=null, keyboardPending=null, resumeAfterKeyboard=false;
 let p2Flight=null,p2Ticket=0,p2RunTimer=null,p2LastReply=Date.now(),p2Problem='',p2Waiting=false,p2CatalogReady=false;
 function p2StopTimer(){clearTimeout(p2RunTimer);p2RunTimer=null;}
 function p2Label(){
@@ -9,17 +9,24 @@ function p2Label(){
   if(p2Problem){title='REQUIERE ATENCIÓN';kind='error';}
   else if(s&&s.execution.mode==='halted'){title='FINALIZADO';kind='done';}
   else if(s&&s.execution.mode==='error'){title='ERROR';kind='error';}
+  else if(pendingAction==='pause'){title='PAUSANDO';kind='working';}
   else if(p2Waiting){title='ESPERANDO TECLADO';}
   else if(p2Flight){title=Date.now()-p2Flight.started>15000?'ESPERANDO RESPUESTA':'TRABAJANDO';kind='working';}
   else if(running){title='TRABAJANDO';kind='working';}
   else if(s){title=s.execution.mode==='running'?'LISTO PARA CONTINUAR':'EN PAUSA';kind='paused';}
   const status=document.getElementById('status');status.textContent=title;status.dataset.kind=kind;
-  document.getElementById('health').textContent=s?
-    'Último ciclo confirmado: '+s.clock.cycle+' · Respuesta hace '+age+' s'+
-    (s.execution.mode==='running'&&!running&&!p2Flight?' · Pulsa Siguiente instrucción para continuar.':''):
-    'Consultando el estado guardado en la hoja…';
+  document.getElementById('health').textContent=p2Waiting?'La instrucción IN necesita caracteres. Escríbelos en Teclado.':
+    s?'Ciclo '+s.clock.cycle+(p2Flight?' · '+age+' s desde la última respuesta':''):
+    'Consultando el estado guardado…';
   document.getElementById('error').textContent=p2Problem;
   document.getElementById('recover').disabled=!!p2Flight;
+  document.getElementById('nextInstruction').disabled=!s||!!p2Flight||running||p2Waiting||
+    s.execution.mode==='halted'||!s.program.starts.length;
+  const toggle=document.getElementById('runToggle');
+  toggle.textContent=continuous||resumeAfterKeyboard?'Pausar':'Continuo';
+  toggle.disabled=!(continuous||resumeAfterKeyboard)&&(!s||!!p2Flight||p2Waiting||s.execution.mode==='halted'||!s.program.starts.length);
+  document.getElementById('sendKeyboard').disabled=!s||!!keyboardPending||s.io.keyboard.count===8;
+  document.getElementById('loadProgram').disabled=!!p2Flight||!catalog.length;
 }
 function p2Call(method,args,onSuccess,replay){
   if(p2Flight)return false;
@@ -27,7 +34,8 @@ function p2Call(method,args,onSuccess,replay){
   const flight=p2Flight={ticket,started:Date.now(),attempt:0,timer:null};
   function fail(message){
     if(!p2Flight||p2Flight.ticket!==ticket)return;
-    clearTimeout(flight.timer);p2Flight=null;running=false;continuous=false;p2Waiting=false;
+    clearTimeout(flight.timer);p2Flight=null;running=false;continuous=false;resumeAfterKeyboard=false;
+    if(keyboardPending){keyboardPending=null;keyboardNote('Entrada aún en el campo. Vuelve a pulsar Enviar.');}
     pendingAction=null;p2StopTimer();
     p2Problem=message+' El estado se conserva. Pulsa «Recuperar estado».';
     p2Label();
@@ -45,7 +53,9 @@ function p2Call(method,args,onSuccess,replay){
     const runner=google.script.run.withSuccessHandler(result=>{
       if(!p2Flight||p2Flight.ticket!==ticket)return;
       clearTimeout(flight.timer);p2Flight=null;p2LastReply=Date.now();
-      onSuccess(result);p2Label();
+      onSuccess(result);
+      if(keyboardPending&&!p2Flight)sendKeyboard();
+      p2Label();
     }).withFailureHandler(e=>{
       if(!p2Flight||p2Flight.ticket!==ticket||flight.attempt!==attemptId)return;
       const message=e&&e.message?e.message:String(e);
@@ -65,29 +75,36 @@ function show(r, action){
   if(!r||!r.state){error('No se recibió un estado válido.');return;}
   if(!record||record.epoch!==r.epoch){
     instructionFrames=[];
-    document.getElementById('instructionStatus').textContent='';
+    instructionBefore=null;
+    document.getElementById('instructionStatus').textContent=r.state.program.starts.length?'Programa cargado':'Carga un programa para comenzar';
+    document.getElementById('instructionResult').textContent='';
   }
   record=r;p2LastReply=Date.now();feedback('');
   const s=r.state;
   p2Waiting=!!(s.execution.pendingRequest&&s.execution.pendingRequest.stage==='io'&&
     s.execution.pendingRequest.consume&&s.io.keyboard.count===0);
   const stopped=['halted','error'].includes(s.execution.mode)||p2Waiting;
-  let animationTime=0;
   if(action==='instruction'){
     instructionFrames.push(...(r.flow||[]));
     if(r.instructionComplete||stopped||pendingAction){
       const decoded=instructionFrames.find(frame=>frame.instruction)?.instruction||s.cpu.ir.decoded;
       const count=s.cpu.control.machine.sequence+(s.execution.mode==='halted'?1:0);
-      document.getElementById('instructionStatus').textContent=
-        (p2Waiting?'Instrucción en espera':r.instructionComplete?'Instrucción '+count:'Instrucción en pausa')+
-        (decoded?' · '+decoded.mnemonic:'')+' · AX='+s.cpu.registers.AX+' · PC='+s.cpu.pc;
-      animationTime=paintWires(s,instructionFrames,action);
+      const start=instructionBefore?.address;
+      const sourceLine=s.program.sourceMap.find(row=>row.address===start)?.line;
+      const source=sourceLine?s.program.source.split(/\r?\n/)[sourceLine-1].trim():'';
+      const previous=instructionBefore?.registers||{};
+      const changes=Object.keys(s.cpu.registers).filter(name=>previous[name]!==undefined&&previous[name]!==s.cpu.registers[name])
+        .map(name=>name+': '+previous[name]+' → '+s.cpu.registers[name]);
+      document.getElementById('instructionStatus').textContent=(r.instructionComplete?count+'. ':'')+(source||decoded?.mnemonic||'Instrucción en curso');
+      document.getElementById('instructionResult').textContent=p2Waiting?'IN en espera. Envía caracteres para continuar.':
+        [changes.join(' · '),s.execution.mode==='halted'?'Programa finalizado':'Siguiente PC: '+flowHex(s.cpu.pc,9)].filter(Boolean).join(' · ');
+      paintWires(s,instructionFrames,action);
       instructionFrames=[];
+      instructionBefore=null;
     }
-  }else{
-    animationTime=paintWires(s,r.flow,action);
+  }else if(action!=='pause'&&action!=='type'){
+    paintWires(s,r.flow,action);
   }
-  replayUntil=Date.now()+animationTime;
   document.getElementById('lcd').textContent=s.ram.bytes.slice(s.io.lcd.basePa,s.io.lcd.basePa+8)
     .map(b=>b>=32&&b<=126?String.fromCharCode(b):' ').join('');
   document.getElementById('details').textContent=JSON.stringify(s.cpu.registers)+'\n'+s.clock.phase+
@@ -98,15 +115,16 @@ function show(r, action){
   document.getElementById('keyboardQueue').textContent='Cola '+keyboard.count+'/8'+
     (queued?' · '+JSON.stringify(queued):' · vacía');
   document.getElementById('kbd').maxLength=Math.max(0,keyboard.capacity-keyboard.count);
-  if(stopped){running=false;continuous=false;}
+  if(stopped){resumeAfterKeyboard=p2Waiting&&continuous;running=false;continuous=false;}
   p2StopTimer();
   if(pendingAction){
     const action=pendingAction;pendingAction=null;
-    if(!['halted','error'].includes(s.execution.mode)||action==='reset')dispatch(action);
+    if(action==='reset'||action==='pause'&&s.execution.mode==='running')dispatch(action);
+    else if(action!=='pause')dispatch(action);
   }else if(running){
     if(r.instructionComplete&&!continuous)running=false;
     else {
-      const delay=r.instructionComplete?animationTime+Number(document.getElementById('pace').value):0;
+      const delay=r.instructionComplete?Number(document.getElementById('pace').value):0;
       p2RunTimer=setTimeout(()=>{if(running&&!p2Flight)dispatch('instruction');},delay);
     }
   }
@@ -120,7 +138,12 @@ function dispatch(action){
     pendingAction=action;running=false;dispatch('pause');return;
   }
   if(action==='step'){running=false;continuous=false;p2StopTimer();}
-  if(action==='instruction')running=true;
+  if(action==='instruction'){
+    running=true;
+    const cpu=record.state.cpu;
+    if(!instructionBefore)instructionBefore={address:cpu.control.machine.phase==='fetch'&&
+      cpu.control.machine.stage==='address'&&!cpu.ir.loadedBytes?cpu.pc:cpu.control.machine.instructionStart,registers:cpu.registers};
+  }
   if(['step','run','fast','instruction'].includes(action)&&!record.state.program.starts.length){
     running=false;feedback('Carga un programa antes de ejecutar.');p2Label();return;
   }
@@ -128,23 +151,25 @@ function dispatch(action){
   p2Call('P2_Dispatch',[request],r=>show(r,action),true);
 }
 function startInstruction(){
-  if(running||Date.now()<replayUntil)return;
+  if(running||p2Flight)return;
   continuous=false;
   dispatch('instruction');
 }
-function startRun(){
-  if(p2Flight||!record||running||Date.now()<replayUntil)return;
+function toggleRun(){
+  if(continuous||resumeAfterKeyboard){pause();return;}
+  if(p2Flight||!record||running)return;
   continuous=true;dispatch('instruction');
 }
 function pause(){
-  running=false;continuous=false;p2StopTimer();stopFlowReplay();
-  if(p2Flight){pendingAction='pause';return;}
+  running=false;continuous=false;resumeAfterKeyboard=false;p2StopTimer();
+  if(p2Flight){pendingAction='pause';p2Label();return;}
   if(record?.state.execution.mode==='running')dispatch('pause');
+  p2Label();
 }
 function reset(){running=false;continuous=false;p2StopTimer();if(p2Flight){pendingAction='reset';return;}dispatch('reset');}
 function recoverState(){
   if(p2Flight)return;
-  running=false;continuous=false;p2Waiting=false;p2CatalogReady=false;pendingAction=null;p2StopTimer();
+  running=false;continuous=false;resumeAfterKeyboard=false;p2Waiting=false;p2CatalogReady=false;pendingAction=null;p2StopTimer();
   p2Call('P2_Read',[],r=>{
     if(r.state.execution.mode==='running')pendingAction='pause';show(r);
   },true);
@@ -158,7 +183,7 @@ function change(action,payload,onSuccess){
 function loadDemo(){
   if(p2Flight||!record)return;
   if(!document.getElementById('demo').value){feedback('Selecciona un programa.');return;}
-  running=false;continuous=false;p2StopTimer();pendingAction=null;
+  running=false;continuous=false;resumeAfterKeyboard=false;p2StopTimer();pendingAction=null;
   p2Call('P2_LoadDemo',[document.getElementById('demo').value,record.state.revision],r=>{
     const item=catalog.find(entry=>entry.id===document.getElementById('demo').value);
     editingId=item?.editable?item.id:null;
@@ -168,10 +193,10 @@ function loadDemo(){
     show(r);
   },false);
 }
-function loadEditor(){
+function loadEditor(message){
   if(p2Flight||!record)return;
-  running=false;continuous=false;p2StopTimer();pendingAction=null;
-  p2Call('P2_LoadEditor',[record.state.revision,editorSource()],show,false);
+  running=false;continuous=false;resumeAfterKeyboard=false;p2StopTimer();pendingAction=null;
+  p2Call('P2_LoadEditor',[record.state.revision,editorSource()],r=>{show(r);if(message)feedback(message);},false);
 }
 function editorSource(){return document.getElementById('source').value;}
 function selectProgram(){
@@ -186,12 +211,8 @@ function selectProgram(){
     feedback('Programa abierto en el editor.');
   },false);
 }
-function verifyEditor(){
-  if(p2Flight||running)return;
-  p2Call('P2_VerifyEditor',[editorSource()],r=>feedback(r.message),false);
-}
 function newProgram(){
-  if(p2Flight||running)return;
+  if(p2Flight||!record)return;
   editingId=null;
   const name=document.getElementById('programName');
   name.value='';name.focus();
@@ -213,7 +234,7 @@ function prepareMultiply(){
     'MOV AX, 0','MOV BX, '+a,'MOV CX, '+b,'MOV DX, 0','CMP CX, 0','JZ done',
     'loop: ADD AX, BX','INC DX','DEC CX','CMP CX, 0','JNZ loop','done: STORE [300], AX','HALT'
   ].join('\n');
-  feedback('Resultado esperado en AX: '+(a*b%256)+' · Pulsa Cargar Editor o Guardar nuevo.');
+  loadEditor('Resultado esperado en AX: '+(a*b%256)+'. Pulsa Siguiente instrucción.');
 }
 function saveEditor(update){
   if(p2Flight||running||update&&!editingId)return;
@@ -246,14 +267,35 @@ function confirmDelete(){
   },false);
 }
 function feedback(message){document.getElementById('feedback').textContent=message;}
+function keyboardNote(message){document.getElementById('keyboardNote').textContent=message;}
 function typeText(){
   const input=document.getElementById('kbd'), text=input.value;
-  if(!text||!record)return;
-  const free=record.state.io.keyboard.capacity-record.state.io.keyboard.count;
-  if(text.length>free||/[^\x20-\x7e]/.test(text)){
-    feedback('Usa hasta '+free+' caracteres ASCII imprimibles.');return;
+  if(!text){keyboardNote('Escribe los caracteres que quieres enviar.');return;}
+  if(!record||keyboardPending)return;
+  if(/[^\x20-\x7e]/.test(text)){keyboardNote('Usa letras sin tilde, números o símbolos ASCII.');return;}
+  keyboardPending=text;
+  if(p2Flight){keyboardNote('Se enviará después de la instrucción actual.');p2Label();return;}
+  sendKeyboard();
+}
+function sendKeyboard(){
+  const text=keyboardPending, input=document.getElementById('kbd');
+  if(!text||p2Flight||!record)return;
+  const keyboard=record.state.io.keyboard;
+  if(text.length>keyboard.capacity-keyboard.count){
+    keyboardPending=null;
+    keyboardNote('Solo caben '+(keyboard.capacity-keyboard.count)+' caracteres en la cola.');
+    return;
   }
-  change('type',{text},()=>{input.value='';feedback('Entrada enviada. Pulsa Siguiente instrucción para avanzar.');});
+  const wasWaiting=p2Waiting;
+  p2StopTimer();
+  p2Call('P2_Change',['type',{text,expectedRevision:record.state.revision}],r=>{
+    keyboardPending=null;
+    if(input.value===text)input.value='';
+    show(r,'type');
+    if(resumeAfterKeyboard){resumeAfterKeyboard=false;continuous=true;dispatch('instruction');}
+    else if(continuous){dispatch('instruction');}
+    keyboardNote(wasWaiting&&!continuous?'Entrada recibida. Avanza IN y luego OUT para verla en el LCD.':'Entrada recibida.');
+  },false);
 }
 function editRam(){
   const pa=document.getElementById('pa').valueAsNumber,value=document.getElementById('byte').valueAsNumber;

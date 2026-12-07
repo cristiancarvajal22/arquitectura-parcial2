@@ -8,7 +8,7 @@ Simulador de una computadora de 8 bits en Google Sheets y Apps Script. La CPU mu
 
 1. Abre la planilla del equipo y selecciona **Simulador P2 → Abrir CPU visual**.
 2. Elige **Aritmética**, **Eco** o **Accesos dispersos** y pulsa **Cargar programa**.
-3. Pulsa **Siguiente instrucción** para avanzar una instrucción y ver sus transferencias. **Continuo por instrucciones** repite ese recorrido con la pausa que elijas.
+3. Pulsa **Siguiente instrucción** para avanzar una instrucción y ver sus transferencias. **Continuo** repite ese recorrido con la pausa que elijas.
 4. Edita ASM en la CPU visual y guarda tus programas. Puedes preparar una multiplicación con dos números y enviar texto desde el teclado de la misma vista. El [manual de uso e instalación](docs/es/MANUAL.md) describe el catálogo y la micropalabra iluminada.
 
 ## Documentación técnica

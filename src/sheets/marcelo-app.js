@@ -7,6 +7,7 @@ function P2_Clock() {
 }
 function P2_InstallMenu(){SpreadsheetApp.getUi().createMenu('Simulador P2')
   .addItem('Abrir CPU visual','P2_OpenCpu').addItem('Abrir controles','P2_OpenControls')
+  .addItem('Actualizar hojas de detalle','P2_RefreshSheets')
   .addItem('Preparar y abrir controles','P2_Setup').addToUi();}
 function P2_Setup(){var record=P2_Clock().initialize();P2_Render(record.state);P2_EnsureSheet('Traza');
   P2_CatalogList();
@@ -19,6 +20,7 @@ function P2_EnsureGrid(sheet,rows,columns){
   if(currentColumns<columns)sheet.insertColumnsAfter(currentColumns,columns-currentColumns);
 }
 function P2_Read(){return P2_Clock().read();}
+function P2_RefreshSheets(){var record=P2_Read();P2_Render(record.state);}
 function P2_Change(action,payload){
   var lock=LockService.getScriptLock();if(!lock.tryLock(0))throw new Error('BUSY');
   var store=clockPropertyStore(PropertiesService.getScriptProperties()),record,result;
@@ -43,14 +45,14 @@ function P2_Change(action,payload){
     }else throw new Error('INVALID_ACTION');
     store.save(record);
   }finally{lock.releaseLock();}
-  P2_AppendEvents(result.events,record.epoch);P2_Render(record.state,result.events);
+  P2_AppendEvents(result.events,record.epoch);P2_Render(record.state,result.events,action==='type');
   record.flow=P2_FlowFrames(result.events);
   return record;
 }
 function P2_Dispatch(request){
   var output=P2_Clock().dispatch(request);
   P2_AppendEvents(output.events,output.epoch);
-  P2_Render(output.state,output.events);
+  P2_Render(output.state,output.events,request.action==='instruction'&&output.state.execution.mode!=='halted');
   return {epoch:output.epoch,sequence:output.sequence,state:output.state,
     instructionComplete:output.instructionComplete===true,flow:P2_FlowFrames(output.events)};
 }
@@ -133,7 +135,7 @@ function P2_WriteEditor(source){var sheet=P2_EnsureSheet('Editor');sheet.getRang
   P2_EnsureGrid(sheet,rows.length+1,1);
   sheet.getRange(2,1,Math.max(1,sheet.getLastRow()-1),1).clearContent();
   sheet.getRange(2,1,rows.length,1).setNumberFormat('@').setValues(rows);sheet.setColumnWidth(1,650);}
-function P2_Render(state,events){
+function P2_Render(state,events,cpuOnly){
   var cpu=P2_EnsureSheet('CPU'),c=state.cpu;
   var registers=[['Registro','Decimal','Hexadecimal']];['AX','BX','CX','DX'].forEach(function(k){registers.push([k,c.registers[k],c.registers[k].toString(16).toUpperCase().padStart(2,'0')]);});
   [['PC',c.pc],['MAR',c.mar],['MDR',c.mdr]].forEach(function(x){registers.push([x[0],x[1],x[1].toString(16).toUpperCase().padStart(x[0]==='MDR'?2:3,'0')]);});
@@ -149,6 +151,7 @@ cpu.getRange('A1').setValue('Los Anunakis · Computadora de 8 bits');cpu.getRang
     return Array(5).fill(row[1]==='Z'?'#F2F2F2':'#D9EAD3');
   }));
   P2_RenderCpuFlow(cpu,state,events);
+  if(cpuOnly)return;
   var mmu=P2_EnsureSheet('MMU_P2_011'),rows=mmuPageTableRows(state.mmu.pages).rows;
   mmu.getRange('A1').setValue('Tabla de páginas · estado activo');mmu.getRange('A2:D2').setValues([['Marcos reemplazables',7,'FIFO',state.mmu.fifo.join(' → ')]]);
   var fault=state.mmu.fault;mmu.getRange('A3:F3').setValues([fault?['PAGE FAULT',fault.vpn,'PFN',fault.victimPfn,fault.stage,fault.transferredBytes+'/32']:['Sin Page Fault','','','','','']]);
@@ -223,7 +226,7 @@ function P2_OpenCpu(){
 function P2_FlowFrames(events){
   return (events||[]).filter(function(event){return event.kind!=='execution-control';}).map(function(event){
     return {cycle:event.cycle,kind:event.kind,va:event.va,pa:event.pa,lookup:event.lookup||null,
-      controlWord:event.controlWord,
+      controlWord:event.controlWord,bytes:event.bytes,
       instruction:event.kind==='cpu-fetch-decode'?(event.changes.find(function(change){
         return change.path==='cpu.ir.decoded';
       })||{}).after||null:null,

@@ -28,10 +28,10 @@ header{display:flex;align-items:start;justify-content:space-between;gap:10px;fle
 .node.rx{border-color:var(--cyan);box-shadow:0 0 10px #64e7fa55;color:var(--cyan)}
 .node.tx.rx{border-color:var(--green);color:var(--green)}
 .rail{position:relative;z-index:1;padding:2px 6px;border-left:4px solid var(--rail);background:#172b3a;font:11px ui-monospace,monospace;color:var(--dim)}
-.rail.active{background:#1f3d50;color:var(--text)}canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:3}
+.rail.active{background:#1f3d50;color:var(--text)}
 .legend{margin-top:8px;font-size:11px;color:var(--dim)}.legend span{border-bottom:2px solid;padding:2px 0}
 .phases{display:grid;grid-template-columns:repeat(4,1fr);gap:3px;margin:8px 0}
-.phases span{padding:4px 2px;text-align:center;border-radius:4px;background:#263b4c;font-size:11px}
+.phases button{padding:6px 2px;text-align:center;border-radius:4px;background:#263b4c;font-size:12px}
 .phases .active{background:#285a6e;color:#fff;font-weight:750}
 #frame{min-height:24px;font-weight:700}#paths,#details{font:11px/1.55 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--dim)}
 #lcd{margin:6px 0;background:#101e25;border:1px solid #365b58;color:var(--green);font:18px ui-monospace,monospace;letter-spacing:4px;padding:7px;border-radius:5px}
@@ -40,6 +40,17 @@ textarea{width:100%;min-height:145px;resize:vertical;background:#111f2a;color:va
 .bit{display:grid;justify-items:center;border:1px solid var(--line);background:#162532;color:var(--dim);border-radius:4px;padding:3px 0;font:11px ui-monospace,monospace}
 .bit.on{background:#554121;color:#fff1cf;border-color:var(--gold);box-shadow:0 0 7px #ffcd7455}
 .bit b{font-size:14px}.bit small{font-size:8px;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.instruction{font:700 17px/1.45 ui-monospace,monospace;margin:10px 0 2px;color:var(--text)}
+#instructionResult{min-height:22px}
+.transfer{display:grid;grid-template-columns:minmax(0,1fr) minmax(95px,1.15fr) minmax(0,1fr);align-items:center;gap:8px;margin:8px 0 12px}
+.terminal{display:grid;justify-items:center;min-width:0;padding:10px 4px;border:1px solid currentColor;border-radius:7px}
+.terminal small,.wire small{font-size:11px;color:var(--dim)}.terminal b{overflow-wrap:anywhere}.terminal.sender{color:var(--gold)}.terminal.receiver{color:var(--cyan)}
+.wire{position:relative;display:grid;justify-items:center;gap:2px;min-width:0;color:var(--cyan);text-align:center}
+.wire b{padding:2px 6px;border:1px solid #4e7886;border-radius:4px;background:#203744;font:700 12px ui-monospace,monospace}
+.wire i{position:relative;display:block;width:100%;height:3px;background:currentColor;margin:4px 0}
+.wire i:after{content:'';position:absolute;right:0;top:-4px;border-left:9px solid currentColor;border-top:5px solid transparent;border-bottom:5px solid transparent}
+.wire i:before{content:'';position:absolute;top:-2px;width:7px;height:7px;border-radius:50%;background:white;box-shadow:0 0 9px currentColor;animation:byte-travel .38s ease-out both}
+@keyframes byte-travel{from{left:0}to{left:calc(100% - 9px)}}@media(prefers-reduced-motion:reduce){.wire i:before{animation:none;left:calc(100% - 9px)}}
 @media(max-width:500px){#wordBits{grid-template-columns:repeat(5,minmax(0,1fr))}}
 summary{cursor:pointer;color:var(--dim);margin:5px 0}.details-group{margin-top:10px}
 @media(min-width:835px){.layout{grid-template-columns:minmax(0,1fr) 310px;align-items:start}.nodes{gap:12px}.node{font-size:14px;padding:8px}.node small{font-size:11px}.rail{padding:4px 8px}#board{padding:14px;gap:10px}}
@@ -52,46 +63,50 @@ summary{cursor:pointer;color:var(--dim);margin:5px 0}.details-group{margin-top:1
 <div class="layout">
 <main class="card">
   <div class="actions">
-    <button class="primary" onclick="startInstruction()">Siguiente instrucción</button>
-    <button onclick="startRun()">Continuo por instrucciones</button>
-    <button onclick="pause()">Pausar</button>
-    <label for="pace">Pausa entre instrucciones</label>
-    <select id="pace"><option value="500">0,5 s</option><option value="1000" selected>1 s</option><option value="2000">2 s</option></select>
+    <button class="primary" id="nextInstruction" onclick="startInstruction()">Siguiente instrucción</button>
+    <button id="runToggle" onclick="toggleRun()">Continuo</button>
   </div>
-  <p id="instructionStatus" class="subtle" aria-live="polite"></p>
-  <div class="phases" aria-label="Fase de CPU"><span data-phase="fetch">Fetch</span><span data-phase="decode">Decode</span><span data-phase="execute">Execute</span><span data-phase="store">Store</span></div>
+  <p id="instructionStatus" class="instruction" aria-live="polite">Carga un programa para comenzar</p>
+  <p id="instructionResult" class="subtle"></p>
+  <div class="phases" aria-label="Fases de esta instrucción"><button data-phase="fetch" onclick="inspectPhase('fetch')">Buscar</button><button data-phase="decode" onclick="inspectPhase('decode')">Decodificar</button><button data-phase="execute" onclick="inspectPhase('execute')">Ejecutar</button><button data-phase="store" onclick="inspectPhase('store')">Guardar</button></div>
+  <div id="transfer"></div>
+  <div id="frame"></div><div id="paths"></div>
+  <details><summary>Diagrama completo de CPU y buses</summary>
   <div id="board" aria-label="Diagrama de buses y buffers de la CPU">
     <div class="nodes" id="core"></div>
     <div id="internalRails"></div>
     <div class="nodes" id="bridge"></div>
     <div id="externalRails"></div>
     <div class="nodes" id="peripherals"></div>
-    <canvas id="wires" aria-hidden="true"></canvas>
   </div>
   <div class="legend"><span style="color:var(--gold)">Emite</span><span style="color:var(--cyan)">Recibe</span><span style="color:var(--green)">Emite y recibe</span><span>High-Z · sin emisor</span></div>
-  <div id="frame"></div><div id="paths"></div>
-  <details open><summary>Micropalabra de control · <span id="wordValue">—</span></summary><div id="wordBits"></div></details>
+  </details>
+  <details><summary>Micropalabra de control · <span id="wordValue">—</span></summary><div id="wordBits"></div></details>
   <details><summary>Registros, FIFO y detalles</summary><pre id="details"></pre></details>
 </main>
 <aside class="card">
   <h2>Programas ASM</h2>
   <div class="fields"><select id="demo" aria-label="Programa del catálogo" onchange="catalogSelection()"></select></div>
-  <div class="actions"><button onclick="loadDemo()">Cargar programa</button><button onclick="selectProgram()">Abrir en Editor</button><button onclick="newProgram()">Nuevo</button></div>
-  <details open><summary>Multiplicación editable</summary>
+  <div class="actions"><button id="loadProgram" onclick="loadDemo()">Cargar / reiniciar programa</button></div>
+  <h2>Teclado y LCD</h2>
+  <pre id="lcd" aria-label="LCD">        </pre>
+  <form class="fields" onsubmit="event.preventDefault();typeText()"><input id="kbd" aria-label="Texto para el teclado" maxlength="8" placeholder="Ej. HOLA1234"><button id="sendKeyboard" type="submit">Enviar</button></form>
+  <p id="keyboardQueue" class="subtle"></p><p id="keyboardNote" role="status"></p>
+  <details><summary>Multiplicación editable</summary>
     <div class="fields"><input id="factorA" aria-label="Primer factor" type="number" min="0" max="255" value="7"><span>×</span><input id="factorB" aria-label="Segundo factor" type="number" min="0" max="255" value="5"></div>
-    <div class="actions"><button onclick="prepareMultiply()">Preparar código</button></div>
+    <div class="actions"><button onclick="prepareMultiply()">Cargar multiplicación</button></div>
   </details>
+  <details id="programEditor"><summary>Editor ASM y catálogo</summary>
+  <div class="actions"><button onclick="selectProgram()">Abrir seleccionado</button><button onclick="newProgram()">Nuevo</button></div>
   <div class="fields"><input id="programName" aria-label="Nombre del programa" placeholder="Nombre del programa" maxlength="70"></div>
   <textarea id="source" aria-label="Código ensamblador" spellcheck="false" placeholder="MOV AX, 8&#10;HALT"></textarea>
   <div class="actions"><button onclick="saveEditor(false)">Guardar nuevo</button><button id="updateProgram" onclick="saveEditor(true)" disabled>Guardar cambios</button><button id="deleteProgram" onclick="deleteProgram()" disabled>Eliminar</button></div>
   <div id="deleteConfirm" hidden><p>¿Eliminar el programa seleccionado?</p><div class="actions"><button onclick="confirmDelete()">Confirmar eliminación</button><button onclick="catalogSelection()">Cancelar</button></div></div>
-  <div class="actions"><button onclick="verifyEditor()">Verificar Editor</button><button onclick="loadEditor()">Cargar Editor</button></div>
+  <div class="actions"><button onclick="loadEditor()">Cargar código</button></div>
+  </details>
   <p id="feedback" aria-live="polite"></p>
-  <h2>Teclado y LCD</h2>
-  <pre id="lcd" aria-label="LCD">        </pre>
-  <form class="fields" onsubmit="event.preventDefault();typeText()"><input id="kbd" aria-label="Texto para el teclado" maxlength="8" placeholder="Ej. HOLA1234"><button type="submit">Enviar</button></form>
-  <p id="keyboardQueue" class="subtle"></p>
   <details class="details-group"><summary>Configuración y memoria</summary>
+    <div class="fields"><label for="pace">Pausa entre instrucciones</label><select id="pace"><option value="500">0,5 s</option><option value="900" selected>0,9 s</option><option value="1600">1,6 s</option></select></div>
     <div class="actions"><button onclick="dispatch('step')">1 micropaso</button><button onclick="reset()">Reiniciar</button></div>
     <div class="actions"><button onclick="change('activate',{})">Activar configuración del equipo</button><button id="recover" onclick="recoverState()">Recuperar estado</button></div>
     <div class="fields"><input id="vpn" aria-label="Página virtual" type="number" min="0" max="15" value="0"><button onclick="editReference()">Alternar Reference</button></div>

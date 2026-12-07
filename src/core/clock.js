@@ -29,9 +29,9 @@ function clockController(store, lock, motor, resetter) {
           !Number.isSafeInteger(request.expectedRevision) || request.expectedRevision < 0 ||
           ['step','instruction','run','fast','pause','reset'].indexOf(request.action) === -1) throw new Error('INVALID_REQUEST');
       var fast = request.action === 'fast', instruction = request.action === 'instruction';
-      var limit = fast || request.action === 'run' ? request.limit : instruction ? 64 : 1;
-      if (!Number.isInteger(limit) || limit < 1 || limit > (fast || instruction ? 64 : 8)) throw new Error('INVALID_BATCH');
-      var key = JSON.stringify([request.epoch, request.sequence, request.expectedRevision, request.action, limit]);
+      var limit = fast || request.action === 'run' ? request.limit : instruction ? 192 : 1;
+      if (!Number.isInteger(limit) || limit < 1 || limit > (instruction ? 192 : fast ? 64 : 8)) throw new Error('INVALID_BATCH');
+      var key = JSON.stringify([request.epoch, request.sequence, request.expectedRevision, request.action, instruction ? 64 : limit]);
       if (record.receipt && record.receipt.key === key) return clockClone(record.receipt.result);
       if (request.epoch !== record.epoch) throw new Error('STALE_SESSION');
       if (request.sequence !== record.sequence + 1) throw new Error('STALE_REQUEST');
@@ -84,7 +84,7 @@ function clockController(store, lock, motor, resetter) {
             if (fast || instruction) {
               // Reserve space for the saved state and receipt in the two-slot store.
               traceSize += JSON.stringify(result.events).replace(/[^\x00-\x7f]/g, '......').length;
-              if (traceSize >= 56000) break;
+              if (traceSize >= (instruction ? 88000 : 56000)) break;
             }
           }
         }

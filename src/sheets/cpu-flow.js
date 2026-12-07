@@ -13,10 +13,7 @@ const flowRails = {
 };
 const flowNodes = {};
 const flowLines = {};
-const flowBoard = document.getElementById('board');
-const flowCanvas = document.getElementById('wires');
-const flowContext = flowCanvas.getContext('2d');
-let flowAnimation, flowTimer, flowFrame;
+let flowFrame, visiblePhases=[];
 const wordBits=document.getElementById('wordBits');
 const bitCells=flowSignalOrder.map((signal,index)=>{
   const cell=document.createElement('span'), digit=document.createElement('b'), label=document.createElement('small');
@@ -58,11 +55,10 @@ function flowPhase(kind){
   if(kind.startsWith('cpu-'))return 'execute';
   return null;
 }
-function flowDraw(frame, duration){
+function flowDraw(frame){
   if(!frame){
     frame={cycle:0,kind:'Sin transferencias confirmadas',segments:[],signals:[]};
   }
-  cancelAnimationFrame(flowAnimation);
   flowFrame=frame;
   const active = Object.fromEntries(frame.segments.map(bus=>[bus.name,bus]));
   const word=frame.controlWord;
@@ -83,7 +79,10 @@ function flowDraw(frame, duration){
     for(const target of bus.receivers)flowNodes[target]?.classList.add('rx');
   }
   const phase=flowPhase(frame.kind)||frame.cpuPhase;
-  for(const item of document.querySelectorAll('[data-phase]'))item.classList.toggle('active',item.dataset.phase===phase);
+  for(const item of document.querySelectorAll('[data-phase]')){
+    item.classList.toggle('active',item.dataset.phase===phase);
+    item.setAttribute('aria-pressed',String(item.dataset.phase===phase));
+  }
   document.getElementById('frame').textContent='Ciclo '+frame.cycle+' · '+(frame.instruction?frame.instruction.mnemonic:frame.kind)+
     (frame.lookup?' · '+frame.lookup.level.toUpperCase()+' '+frame.lookup.outcome.toUpperCase():'');
   const transfers=frame.segments.filter(bus=>bus.driver!=='UC').map(bus=>
@@ -93,63 +92,37 @@ function flowDraw(frame, duration){
     [frame.va!=null?'VA '+flowHex(frame.va,9):'',frame.pa!=null?'PA '+flowHex(frame.pa,8):''].filter(Boolean).join(' · '),
     frame.signals.length?frame.signals.join(' · '):''
   ].filter(Boolean).join('\n');
-  if(!flowContext)return;
-  const start=performance.now();
-  const board=flowBoard.getBoundingClientRect();
-  const scale=window.devicePixelRatio||1;
-  flowCanvas.width=Math.ceil(board.width*scale);
-  flowCanvas.height=Math.ceil(board.height*scale);
-  flowContext.scale(scale,scale);
-  function center(node){
-    const rect=node.getBoundingClientRect();
-    return [rect.left-board.left+rect.width/2,rect.top-board.top+rect.height/2];
+  const panel=document.getElementById('transfer');
+  panel.replaceChildren();
+  const bus=frame.segments.find(item=>item.receivers.length&&item.driver!=='UC');
+  if(!bus){
+    const note=document.createElement('p');
+    note.className='subtle';
+    note.textContent=frame.instruction?'La unidad de control reconoce '+frame.instruction.mnemonic+'.':
+      frame.kind==='cpu-evaluate-alu'?'La ALU calcula el resultado.':'En esta fase no se transfiere un dato entre buffers.';
+    panel.append(note);
+    return;
   }
-  const routes=[];
-  for(const bus of frame.segments){
-    if(!flowNodes[bus.driver]||!flowLines[bus.name])continue;
-    const [x,y]=center(flowNodes[bus.driver]);
-    const [,railY]=center(flowLines[bus.name]);
-    const targets=bus.receivers.map(name=>flowNodes[name]).filter(Boolean);
-    const positions=targets.length?targets.map(center):[[Math.min(x+38,board.width-8),railY]];
-    for(const [tx,ty] of positions){
-      const bend=tx===x?Math.min(x+14,board.width-8):tx;
-      routes.push({points:[[x,y],[x,railY],[bend,railY],[bend,ty],[tx,ty]],color:flowRails[bus.name][1]});
-    }
+  const row=document.createElement('div');
+  row.className='transfer';
+  function terminal(label,name,role){
+    const node=document.createElement('div'), caption=document.createElement('small'), title=document.createElement('b');
+    node.className='terminal '+role;
+    caption.textContent=label;title.textContent=name;node.append(caption,title);
+    return node;
   }
-  const animate=duration>0&&!matchMedia('(prefers-reduced-motion: reduce)').matches;
-  function draw(now){
-    const progress=animate?Math.min(1,(now-start)/duration):1;
-    flowContext.clearRect(0,0,board.width,board.height);
-    for(const {points,color} of routes){
-      flowContext.strokeStyle=color;
-      flowContext.globalAlpha=.78;
-      flowContext.lineWidth=2.5;
-      flowContext.beginPath();
-      points.forEach(([x,y],index)=>index?flowContext.lineTo(x,y):flowContext.moveTo(x,y));
-      flowContext.stroke();
-      const lengths=points.slice(1).map(([x,y],i)=>Math.hypot(x-points[i][0],y-points[i][1]));
-      let distance=progress*lengths.reduce((a,b)=>a+b,0);
-      for(let i=0;i<lengths.length;i++){
-        const length=lengths[i];
-        if(distance>length&&i<lengths.length-1){distance-=length;continue;}
-        const [x,y]=points[i], [tx,ty]=points[i+1], fraction=length?Math.min(1,distance/length):1;
-        flowContext.globalAlpha=1;
-        flowContext.fillStyle=color;
-        flowContext.shadowColor=color;
-        flowContext.shadowBlur=10;
-        flowContext.beginPath();
-        flowContext.arc(x+(tx-x)*fraction,y+(ty-y)*fraction,4.5,0,Math.PI*2);
-        flowContext.fill();
-        flowContext.shadowBlur=0;
-        break;
-      }
-    }
-    if(progress<1)flowAnimation=requestAnimationFrame(draw);
-  }
-  draw(start);
+  const wire=document.createElement('div'), value=document.createElement('b'), label=document.createElement('small');
+  wire.className='wire';
+  value.textContent=flowHex(bus.value,bus.widthBits)+(bus.widthBits<=9?' · '+bus.value:'');
+  label.textContent=flowRails[bus.name][0];
+  wire.append(value,document.createElement('i'),label);
+  row.append(terminal('Emisor',bus.driver,'sender'),wire,terminal('Receptor',bus.receivers.join(', '),'receiver'));
+  panel.append(row);
 }
-window.addEventListener('resize',()=>flowDraw(flowFrame,0));
-function stopFlowReplay(){clearTimeout(flowTimer);}
+function inspectPhase(phase){
+  const frame=visiblePhases.find(item=>item.cpuPhase===phase);
+  if(frame)flowDraw(frame);
+}
 
 function instructionHighlights(queue){
   const phases=['fetch','decode','execute','store'];
@@ -169,7 +142,6 @@ function instructionHighlights(queue){
 }
 
 function paintWires(state, frames, speed){
-  clearTimeout(flowTimer);
   const cpu=state.cpu;
   const values={...cpu.registers,PC:cpu.pc,MAR:cpu.mar,MDR:cpu.mdr,
     IR:cpu.ir.decoded?.mnemonic||cpu.ir.bytes.map(byte=>byte.toString(16).padStart(2,'0')).join(' '),
@@ -180,31 +152,22 @@ function paintWires(state, frames, speed){
     node.lastElementChild.textContent=typeof values[name]==='number'?flowHex(values[name],['PC','MAR'].includes(name)?9:8):values[name]||'';
   }
   let queue=frames||[];
-  if(!queue.length&&state.lastEvent?.kind==='execution-control'&&flowFrame)return 0;
+  if(!queue.length&&state.lastEvent?.kind==='execution-control'&&flowFrame)return;
   if(!queue.length&&state.lastEvent){
     const e=state.lastEvent;
     queue=[{...e,signals:Object.keys(e.signals).filter(name=>e.signals[name]),segments:e.segments.filter(bus=>bus.driver)}];
   }
-  if(!queue.length){flowDraw(null,0);return 0;}
-  const transferFrames=queue.filter(frame=>frame.segments.some(bus=>bus.driver!=='UC')||frame.lookup||frame.kind==='page-fault');
-  if(speed==='fast'){
-    // The visual mode replays each event. Fast mode shows a recent transfer from the batch.
-    const frame=transferFrames.at(-1)||queue.at(-1);
-    flowDraw({...frame,cpuPhase:cpu.control.machine.phase},190);
-    return 0;
-  }
-  let phase=flowFrame?.cpuPhase;
+  let phase;
   queue=queue.map(frame=>{
     phase=flowPhase(frame.kind)||phase;
     return {...frame,cpuPhase:phase||cpu.control.machine.phase};
   });
-  const animated=speed==='instruction'?instructionHighlights(queue):queue;
-  const interval=speed==='instruction'?350:240;
-  let index=0;
-  function play(){
-    flowDraw(animated[index++],Math.max(15,interval-10));
-    if(index<animated.length)flowTimer=setTimeout(play,interval);
+  visiblePhases=speed==='instruction'?instructionHighlights(queue):queue;
+  for(const button of document.querySelectorAll('[data-phase]')){
+    button.disabled=!visiblePhases.some(frame=>frame.cpuPhase===button.dataset.phase);
   }
-  play();
-  return animated.length*interval;
+  // Keep the result on screen. The phase buttons review events without advancing the CPU.
+  const primary=visiblePhases.slice().reverse().find(frame=>
+    frame.segments.some(bus=>bus.driver!=='UC'&&bus.receivers.length));
+  flowDraw(primary||visiblePhases.at(-1));
 }

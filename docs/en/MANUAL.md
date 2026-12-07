@@ -18,7 +18,7 @@ Owner: Marcelo · issue #38.
 Execution remains disabled for a `proposal` profile. Activation explicitly selects `team-integration-40-v1`; it does not rewrite historical contract examples.
 
 ## Programs and controls
-Open **Simulador P2 → Abrir CPU visual**. Select **Siguiente instrucción** to advance to the next instruction boundary, HALT, or a keyboard wait. Representative events are animated with the actual control word bits illuminated. **Continuo por instrucciones** repeats the same step with a pause of 0.5, 1, or 2 seconds. Open **Configuración y memoria** for microstepping, reset, and connection recovery.
+Open **Simulador P2 → Abrir CPU visual**. Select **Siguiente instrucción** to advance to the next instruction boundary, HALT, or a keyboard wait. Representative events are animated with the actual control word bits illuminated. **Continuo** repeats the same step with the pause selected in Configuración y memoria. Open **Configuración y memoria** for microstepping, reset, and connection recovery.
 
 Select a demo and click **Cargar programa**. The loader validates the entire source, preserves the source-line/address map, and rejects code in the I/O page or jumps that target invalid instruction boundaries.
 
@@ -28,7 +28,9 @@ Select a demo and click **Cargar programa**. The loader validates the entire sou
 | Echo | Send ABCDEFGH through the keyboard: LCD=ABCDEFGH, queue empty, cursor 0 |
 | Scattered accesses | DX=71; page faults, FIFO replacement and Dirty-victim saves are visible |
 
-An empty keyboard suspends the same IN instruction. Send characters and continue with **Siguiente instrucción** or **Continuo por instrucciones**. Input that exceeds queue capacity is rejected atomically.
+An empty keyboard suspends the same IN instruction. Send characters and continue with **Siguiente instrucción** or **Continuo**. Input that exceeds queue capacity is rejected atomically.
+
+During every instruction, the CPU panel and trace reflect the confirmed state. Select Buscar, Decodificar, Ejecutar, or Guardar to review the same instruction. To update the detail tabs while paused, choose **Simulador P2 → Actualizar hojas de detalle**. Those tabs also refresh at HALT.
 
 ## Panels
 
@@ -56,11 +58,11 @@ Cells are views, not a second source of simulator state. Direct edits to RAM/MMU
 This matches the team's RAM, keyboard, assembler and L2 modules. Older PA 240/248 examples are illustrative, not the integration profile.
 
 ## Manage your programs
-1. Select **Nuevo**, then enter a name and assembly source in the panel. **Verificar Editor** reports the byte count or line errors.
-2. Use **Guardar nuevo** to create an entry. Select a program, choose **Abrir en Editor**, and use **Guardar cambios** to persist an edit.
-3. **Cargar Editor** assembles the draft and **Cargar programa** assembles the saved version. Run one instruction at a time or continuously. Choose **Eliminar** and confirm to remove an entry.
+1. Select **Nuevo**, then enter a name and assembly source in the panel. The panel validates the source when you save or load it.
+2. Use **Guardar nuevo** to create an entry. Select a program, choose **Abrir seleccionado**, and use **Guardar cambios** to persist an edit.
+3. **Cargar código** assembles the draft and **Cargar programa** assembles the saved version. Run one instruction at a time or continuously. Choose **Eliminar** and confirm to remove an entry.
 
-To change 7 × 5 to 8 × 4, enter 8 and 4 under **Multiplicación editable**, select **Preparar código**, then **Cargar Editor**. AX is 32 at HALT. On an 8-bit CPU, results above 255 wrap modulo 256. You can save the variant as a new program.
+To change 7 × 5 to 8 × 4, enter 8 and 4 under **Multiplicación editable**, select **Cargar multiplicación**. AX is 32 at HALT. On an 8-bit CPU, results above 255 wrap modulo 256. You can save the variant as a new program.
 
 In Echo, type up to eight printable ASCII characters, such as HOLA1234. Select **Enviar** and continue. The queue shows pending input and the LCD shows output.
 

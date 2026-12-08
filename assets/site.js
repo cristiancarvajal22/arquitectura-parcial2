@@ -31,6 +31,7 @@
     document.title=language==='es'?'Examen Final | Los Anunakis':'Final Exam | Los Anunakis';
     document.querySelectorAll('[data-i18n]').forEach(el=>{const value=t[el.dataset.i18n];if(value!==undefined)el.textContent=value;});
     document.querySelectorAll('[data-alt-es]').forEach(el=>{el.alt=el.dataset[language==='es'?'altEs':'altEn'];});
+    document.querySelectorAll('[data-link-es]').forEach(el=>{el.href=el.dataset[language==='es'?'linkEs':'linkEn'];});
     document.querySelectorAll('[data-lang]').forEach(button=>{button.setAttribute('aria-pressed',String(button.dataset.lang===language));});
     document.querySelectorAll('[data-filter]').forEach(button=>{button.setAttribute('aria-pressed',String(button.dataset.filter===filter));});
     renderVideos();

@@ -59,6 +59,7 @@ Las ramas originales de los compañeros se integraron preservando sus commits. L
 
 - [Matriz G1–G7 e I1–I4](docs/es/EVIDENCIAS.md)
 - [ISA y mapa de memoria](docs/ISA_MAPA_MEMORIA.md)
+- [Módulo cuántico: teoría, hardware y estado de Bell en Qiskit](docs/es/CUANTICA.md) · [script](quantum/bell_state.py)
 - [Micro-palabra y pruebas (PR #62)](https://github.com/cristiancarvajal22/arquitectura-parcial2/pull/62)
 - [Contrato de cachés y señales (PR #60)](https://github.com/cristiancarvajal22/arquitectura-parcial2/pull/60)
 - [Planilla y manual: estado de verificación](docs/es/EVIDENCIAS.md#pendientes-de-entrega)

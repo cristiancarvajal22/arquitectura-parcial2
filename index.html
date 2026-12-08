@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#171817">
+  <meta name="description" content="Los Anunakis: portal educativo bilingüe de arquitectura de computadoras, simulador de 8 bits y computación cuántica.">
+  <title>Examen Final | Los Anunakis</title>
+  <link rel="icon" href="assets/logo-los-anunakis.webp" type="image/webp">
+  <link rel="stylesheet" href="assets/site.css">
+  <script defer src="assets/videos.js"></script>
+  <script defer src="assets/site.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main" data-i18n="skip">Saltar al contenido</a>
+  <header class="site-header">
+    <div class="header-inner wrap">
+      <a class="brand" href="#inicio" aria-label="Los Anunakis · Inicio">
+        <img src="assets/logo-los-anunakis.webp" alt="" width="52" height="52">
+        <span><strong>LOS ANUNAKIS</strong><small>UCB · SIS-131</small></span>
+      </a>
+      <nav class="navigation" aria-label="Principal">
+        <a href="#arquitectura" data-i18n="navArchitecture">Arquitectura</a>
+        <a href="#videos" data-i18n="navVideos">Videos</a>
+        <a href="#equipo" data-i18n="navTeam">Equipo</a>
+        <a href="#recursos" data-i18n="navResources">Recursos</a>
+      </nav>
+      <div class="language" role="group" aria-label="Language / Idioma">
+        <button type="button" data-lang="es" aria-pressed="true">ES</button>
+        <button type="button" data-lang="en" aria-pressed="false">EN</button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <section id="inicio" class="hero wrap">
+      <div class="hero-copy">
+        <p class="eyebrow" data-i18n="university">Universidad Católica Boliviana «San Pablo» · Santa Cruz</p>
+        <span class="label" data-i18n="exam">EXAMEN FINAL · ARQUITECTURA DE COMPUTADORAS</span>
+        <h1 data-i18n="heroTitle">De un byte a una computadora. De un bit a un qubit.</h1>
+        <p class="hero-lead" data-i18n="heroLead">Explora una CPU de 8 bits: instrucciones, buses, cachés, memoria virtual y dispositivos de entrada y salida. Después descubre cómo un circuito cuántico crea un estado entrelazado.</p>
+        <div class="actions">
+          <a class="button primary" href="https://docs.google.com/spreadsheets/d/1VhOJ5jGlvC1rMByyLyrB1OWXCSWokwGDJDajLnvnqLE/edit" target="_blank" rel="noopener noreferrer" data-i18n="openSimulator">Abrir simulador ↗</a>
+          <a class="button secondary" href="#videos" data-i18n="exploreVideos">Explorar los videos ↓</a>
+        </div>
+        <p class="course" data-i18n="course">SIS-131 · Ing. Paulo César Loayza Carrasco · Equipo Los Anunakis</p>
+      </div>
+      <div class="hero-art">
+        <img src="assets/logo-los-anunakis.webp" width="640" height="640" alt="Logotipo oficial de Los Anunakis: figura felina sobre arquitectura y un círculo rojo" data-alt-es="Logotipo oficial de Los Anunakis: figura felina sobre arquitectura y un círculo rojo" data-alt-en="Official Los Anunakis logo: feline figure above architecture and a red circle">
+        <span class="art-caption" data-i18n="artCaption">ARQUITECTURA · MEMORIA · COMPUTACIÓN CUÁNTICA</span>
+      </div>
+    </section>
+
+    <section id="arquitectura" class="section section-paper">
+      <div class="wrap">
+        <p class="eyebrow" data-i18n="architectureEyebrow">01 / EL RECORRIDO</p>
+        <div class="section-heading"><h2 data-i18n="architectureTitle">La máquina, paso a paso</h2><p data-i18n="architectureLead">En la hoja cada pestaña muestra una parte de la misma computadora. STEP confirma un micro-paso; la Traza conserva lo ocurrido.</p></div>
+        <div class="architecture-grid">
+          <article class="concept"><span>01 / CPU</span><h3 data-i18n="cpuTitle">Busca y ejecuta</h3><p data-i18n="cpuBody">PC indica la próxima dirección; IR recibe la instrucción; AX, BX, CX y DX guardan valores de trabajo.</p></article>
+          <article class="concept"><span>02 / BUS</span><h3 data-i18n="busTitle">Transporta información</h3><p data-i18n="busBody">Direcciones, datos y control viajan por buses. Solo un emisor conduce cada segmento; los demás quedan en High-Z.</p></article>
+          <article class="concept"><span>03 / CACHE</span><h3 data-i18n="cacheTitle">Reutiliza bytes cercanos</h3><p data-i18n="cacheBody">L1I guarda instrucciones y L1D datos (8 B cada una). L2 reúne 32 B; un hit evita buscar más lejos.</p></article>
+          <article class="concept"><span>04 / MMU</span><h3 data-i18n="mmuTitle">Traduce direcciones</h3><p data-i18n="mmuBody">La tabla vincula páginas virtuales con marcos físicos. Si falta una página, ocurre un Page Fault y entra desde Swap.</p></article>
+          <article class="concept"><span>05 / I/O</span><h3 data-i18n="ioTitle">Lee y muestra</h3><p data-i18n="ioBody">El teclado ofrece una cola de ocho bytes; IN lee un carácter y OUT lo envía al LCD de ocho posiciones.</p></article>
+          <article class="concept accent"><span>06 / QPU</span><h3 data-i18n="quantumTitle">Un segundo paradigma</h3><p data-i18n="quantumBody">H y CNOT preparan un par de Bell. Al medir repetidamente, aparecen 00 y 11 cerca del 50 % cada uno.</p></article>
+        </div>
+      </div>
+    </section>
+
+    <section id="videos" class="section wrap">
+      <p class="eyebrow" data-i18n="videoEyebrow">02 / BIBLIOTECA ABIERTA</p>
+      <div class="section-heading"><h2 data-i18n="videoTitle">Ocho temas, dos miradas</h2><p data-i18n="videoLead">Cada par reúne una explicación teórica y una demostración práctica. Las cápsulas se publicarán con subtítulos en español e inglés.</p></div>
+      <div class="video-controls"><span id="videoCount" aria-live="polite"></span><div class="filters" role="group" aria-label="Filter videos / Filtrar videos"><button type="button" data-filter="all" aria-pressed="true" data-i18n="all">Todos</button><button type="button" data-filter="theory" aria-pressed="false" data-i18n="theory">Teoría</button><button type="button" data-filter="practice" aria-pressed="false" data-i18n="practice">Práctica</button></div></div>
+      <div id="videoGrid" class="video-grid" aria-live="polite"></div>
+      <p class="fine-print" data-i18n="videoNote">Los espacios sin enlace indican que ese video todavía no está publicado. No sustituyen la cápsula exigida en la evaluación.</p>
+    </section>
+
+    <section id="equipo" class="section section-paper">
+      <div class="wrap"><p class="eyebrow" data-i18n="teamEyebrow">03 / QUIÉNES SOMOS</p><div class="section-heading"><h2 data-i18n="teamTitle">Tres personas, una máquina</h2><p data-i18n="teamLead">Dividimos el trabajo entre simulación, integración, materiales educativos y práctica de defensa.</p></div>
+        <div class="team-grid">
+          <article class="person"><div class="portrait" aria-label="Fotografía pendiente / Portrait pending">CC</div><div><h3>Cristian Carvajal</h3><p data-i18n="cristianRole">CPU visual, editor de programas y documentación técnica.</p><a href="https://github.com/cristiancarvajal22" target="_blank" rel="noopener noreferrer">GitHub ↗</a></div></article>
+          <article class="person"><div class="portrait" aria-label="Fotografía pendiente / Portrait pending">MA</div><div><h3>Marcelo Aguilera</h3><p data-i18n="marceloRole">Integración del motor, alertas y módulo cuántico.</p><a href="https://github.com/marceloaguilera777" target="_blank" rel="noopener noreferrer">GitHub ↗</a></div></article>
+          <article class="person"><div class="portrait" aria-label="Fotografía pendiente / Portrait pending">JP</div><div><h3>Joseph Pérez</h3><p data-i18n="josephRole">Portal bilingüe, buses, paginación y verificación de programas.</p><a href="https://github.com/JosephPerez725" target="_blank" rel="noopener noreferrer">GitHub ↗</a></div></article>
+        </div>
+        <p class="fine-print" data-i18n="photosNote">Retratos provisionales: las fotografías y biografías formales se añadirán cuando el equipo las proporcione.</p>
+      </div>
+    </section>
+
+    <section id="recursos" class="section wrap">
+      <p class="eyebrow" data-i18n="resourcesEyebrow">04 / ESTUDIA Y EXPERIMENTA</p><div class="section-heading"><h2 data-i18n="resourcesTitle">Del portal al código fuente</h2><p data-i18n="resourcesLead">Los enlaces permiten comprobar el simulador, sus contratos y el proceso de trabajo del equipo.</p></div>
+      <div class="resources-grid">
+        <a href="https://github.com/cristiancarvajal22/arquitectura-parcial2" target="_blank" rel="noopener noreferrer"><span>01 / GITHUB</span><strong data-i18n="repoTitle">Código del simulador</strong><small data-i18n="repoBody">Ramas, código, pruebas y programas.</small><b aria-hidden="true">↗</b></a>
+        <a href="https://github.com/cristiancarvajal22/arquitectura-parcial2/blob/main/docs/es/ARQUITECTURA_ISA.md" target="_blank" rel="noopener noreferrer"><span>02 / ISA</span><strong data-i18n="isaTitle">Arquitectura y memoria</strong><small data-i18n="isaBody">Registros, opcodes, buses y mapas.</small><b aria-hidden="true">↗</b></a>
+        <a href="https://github.com/cristiancarvajal22/arquitectura-parcial2/blob/main/docs/es/MANUAL.md" target="_blank" rel="noopener noreferrer"><span>03 / GUIDE</span><strong data-i18n="manualTitle">Manual de uso</strong><small data-i18n="manualBody">Instalación y operación de la hoja.</small><b aria-hidden="true">↗</b></a>
+        <a href="https://github.com/cristiancarvajal22/arquitectura-parcial2/blob/main/README_EN.md" target="_blank" rel="noopener noreferrer"><span>04 / ENGLISH</span><strong data-i18n="englishTitle">Documentación en inglés</strong><small data-i18n="englishBody">Acceso bilingüe al proyecto.</small><b aria-hidden="true">↗</b></a>
+        <a href="https://github.com/users/cristiancarvajal22/projects/6" target="_blank" rel="noopener noreferrer"><span>05 / KANBAN</span><strong data-i18n="kanbanTitle">Tablero del equipo</strong><small data-i18n="kanbanBody">Tareas, responsables y flujo de revisión.</small><b aria-hidden="true">↗</b></a>
+        <a href="https://docs.google.com/spreadsheets/d/1VhOJ5jGlvC1rMByyLyrB1OWXCSWokwGDJDajLnvnqLE/edit" target="_blank" rel="noopener noreferrer"><span>06 / LAB</span><strong data-i18n="sheetTitle">Planilla interactiva</strong><small data-i18n="sheetBody">CPU, RAM, cachés, MMU, LCD y Traza.</small><b aria-hidden="true">↗</b></a>
+      </div>
+    </section>
+  </main>
+  <footer class="footer"><div class="wrap"><span>LOS ANUNAKIS · SIS-131</span><span data-i18n="footer">Proyecto educativo · UCB San Pablo, Santa Cruz</span><a href="#inicio" data-i18n="backTop">Volver arriba ↑</a></div></footer>
+</body>
+</html>

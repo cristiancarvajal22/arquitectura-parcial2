@@ -1,0 +1,69 @@
+WEBVTT
+
+1
+00:00:00.950 --> 00:00:05.878
+Una sola tecla. Eso es todo lo que hace falta para poner esta
+computadora en movimiento.
+
+2
+00:00:06.868 --> 00:00:11.668
+Vamos a entrar por la pantalla. El destello que vamos a seguir
+representa un byte.
+
+3
+00:00:12.658 --> 00:00:18.951
+Aquí dentro, el teclado y la pantalla tienen algo en común.
+Cada uno tiene su propio espacio en la memoria RAM.
+
+4
+00:00:19.941 --> 00:00:24.891
+Pulso la hache. Para la máquina, esa letra es el número
+setenta y dos. Cabe en ocho bits.
+
+5
+00:00:25.881 --> 00:00:32.366
+El teclado deja ese byte en la primera de estas ocho casillas.
+Si después pulso la o, queda esperando detrás.
+
+6
+00:00:33.356 --> 00:00:41.633
+Se lee primero lo que llegó primero. Y fíjate en el recorrido:
+después de la última casilla, se vuelve a la primera. Por eso
+la cola es circular.
+
+7
+00:00:42.623 --> 00:00:48.447
+Ahora el programa pide una tecla con la instrucción IN. Si no
+hubiera ninguna, aquí se quedaría esperando.
+
+8
+00:00:49.437 --> 00:00:57.117
+Hay una hache. El teclado envía su byte por el bus externo. Al
+entrar en la CPU lo recibe el MDR, el registro de datos de
+memoria.
+
+9
+00:00:58.107 --> 00:01:04.827
+Mira cómo cambia de camino. Ahora viaja por el bus interno
+hasta DX. La o sigue en la cola para la próxima lectura.
+
+10
+00:01:05.817 --> 00:01:11.684
+Para mostrar la letra, el programa ejecuta OUT. DX devuelve
+una copia del mismo byte al MDR.
+
+11
+00:01:12.674 --> 00:01:19.778
+Desde ahí sale hacia esta otra zona de la RAM: el búfer de
+video. La señal de escritura permite guardarlo en la primera
+casilla.
+
+12
+00:01:20.768 --> 00:01:27.317
+Y ahí está la hache. Cada casilla del búfer corresponde a un
+carácter de la pantalla. El cursor ya apunta al siguiente.
+
+13
+00:01:28.307 --> 00:01:35.390
+Si repetimos el viaje con las demás teclas, aparece el mensaje
+completo. Cada letra que ves hizo ese mismo recorrido.

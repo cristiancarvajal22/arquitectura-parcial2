@@ -1,0 +1,63 @@
+WEBVTT
+
+1
+00:00:00.950 --> 00:00:08.267
+Let's test keyboard echo in the Parcial 2 spreadsheet. By the
+end, eight characters should appear on the simulator display.
+
+2
+00:00:09.257 --> 00:00:16.319
+From the Simulador P2 menu, open the visual CPU. Select the
+keyboard-to-LCD echo program and click Load program.
+
+3
+00:00:17.309 --> 00:00:24.583
+Next instruction first executes MOV CX, 8. Press it again. The
+IN instruction waits because the queue is empty.
+
+4
+00:00:25.573 --> 00:00:32.443
+Under Keyboard and LCD, type a capital H and click Send. Watch
+the queue just below the input field.
+
+5
+00:00:33.433 --> 00:00:40.558
+The queue shows one of eight slots occupied. H has entered the
+keyboard buffer. The LCD is still blank.
+
+6
+00:00:41.548 --> 00:00:48.844
+Press Next instruction to complete IN. The sheet shows DX
+changing from zero to seventy-two, the character code for H.
+
+7
+00:00:49.834 --> 00:00:58.581
+In the selected transfer, MDR is the sender and DX is the
+receiver. The internal bus carries hexadecimal 48, the same
+value.
+
+8
+00:00:59.571 --> 00:01:07.699
+One more step executes OUT. Here we see physical address E8
+and the data byte 48 travelling from MDR to the LCD.
+
+9
+00:01:08.689 --> 00:01:14.662
+H appears in the first position. Type the remaining seven
+characters and click Send.
+
+10
+00:01:15.652 --> 00:01:23.780
+The queue contains OLA1234, in that order. Click Continuous so
+the loop reads and writes one character per iteration.
+
+11
+00:01:24.770 --> 00:01:32.962
+The LCD shows HOLA1234 and the queue is empty. HALT ends the
+program after eight writes.
+
+12
+00:01:33.952 --> 00:01:44.491
+We repeat the test in the local simulator engine and read RAM.
+The keyboard bytes start at E0. Starting at E8 are the eight
+bytes that spell HOLA1234 on the LCD.

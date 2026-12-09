@@ -1,0 +1,68 @@
+WEBVTT
+
+1
+00:00:00.950 --> 00:00:05.878
+One keystroke. That is all it takes to set this computer in
+motion.
+
+2
+00:00:06.868 --> 00:00:11.668
+Let's go in through the screen. The pulse we follow represents
+one byte.
+
+3
+00:00:12.658 --> 00:00:18.951
+Inside, the keyboard and the display have something in common.
+Each has its own space in RAM.
+
+4
+00:00:19.941 --> 00:00:24.891
+I press H. To the machine, that letter is the number seventy-
+two. It fits in eight bits.
+
+5
+00:00:25.881 --> 00:00:32.366
+The keyboard puts that byte in the first of these eight slots.
+If I press O next, it waits behind it.
+
+6
+00:00:33.356 --> 00:00:41.633
+The first key to arrive is the first one read. Watch the path:
+after the last slot, it returns to the first. That is why this
+is a ring buffer.
+
+7
+00:00:42.623 --> 00:00:48.447
+Now the program asks for a key with the IN instruction. If
+there were none, it would wait here.
+
+8
+00:00:49.437 --> 00:00:57.117
+There is an H. The keyboard sends its byte over the external
+bus. Inside the CPU, the memory data register, MDR, receives
+it.
+
+9
+00:00:58.107 --> 00:01:04.827
+Watch the path change. The byte now travels along the internal
+bus to DX. O stays in the queue for the next read.
+
+10
+00:01:05.817 --> 00:01:11.684
+To display the letter, the program runs OUT. DX sends a copy
+of the same byte back to MDR.
+
+11
+00:01:12.674 --> 00:01:19.778
+From there it travels to this other area of RAM: the video
+buffer. The write signal stores it in the first slot.
+
+12
+00:01:20.768 --> 00:01:27.317
+And there is H. Each buffer slot corresponds to one character
+on the display. The cursor now points to the next one.
+
+13
+00:01:28.307 --> 00:01:35.390
+Repeat the journey with the remaining keys, and the full
+message appears. Every character you see took that same path.

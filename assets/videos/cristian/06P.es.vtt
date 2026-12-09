@@ -1,0 +1,65 @@
+WEBVTT
+
+1
+00:00:00.950 --> 00:00:07.521
+Vamos a crear un programa de suma, ejecutarlo y modificarlo.
+Al final eliminaremos este ejemplo del catálogo.
+
+2
+00:00:08.511 --> 00:00:14.335
+Abrimos Editor ASM y catálogo y pulsamos Nuevo. Le damos un
+nombre para reconocerlo después.
+
+3
+00:00:15.325 --> 00:00:23.218
+Escribimos cuatro instrucciones. Las dos primeras cargan siete
+y cinco en los registros AX y BX. ADD los suma y HALT termina.
+
+4
+00:00:24.208 --> 00:00:30.928
+Pulsamos Guardar nuevo. El mensaje confirma que el programa
+está en el catálogo. Guardarlo permite volver a abrirlo.
+
+5
+00:00:31.918 --> 00:00:39.214
+Pulsamos Cargar código y esperamos la confirmación. En la CPU
+aparecen las cuatro instrucciones, listas para ejecutarse.
+
+6
+00:00:40.204 --> 00:00:47.820
+Avanzamos con Siguiente instrucción. Primero AX recibe siete.
+El listado y el cambio del registro permiten seguir la
+ejecución.
+
+7
+00:00:48.810 --> 00:00:54.399
+El siguiente paso carga cinco en BX. Ahora los dos operandos
+están preparados para la suma.
+
+8
+00:00:55.389 --> 00:01:02.024
+ADD deja doce en AX. Al ejecutar HALT, el estado cambia a
+Finalizado. Ya comprobamos el primer resultado.
+
+9
+00:01:03.014 --> 00:01:10.694
+Volvemos al editor y cambiamos cinco por siete en la segunda
+instrucción. Pulsamos Guardar cambios para actualizar el mismo
+programa.
+
+10
+00:01:11.684 --> 00:01:18.489
+Abrimos de nuevo el programa seleccionado. El siete sigue
+guardado. Después cargamos el código actualizado en la CPU.
+
+11
+00:01:19.479 --> 00:01:26.925
+Ejecutamos la nueva versión. Esta vez siete más siete deja
+catorce en AX. El cambio en el código produjo el resultado
+esperado.
+
+12
+00:01:27.915 --> 00:01:36.917
+Por último, eliminamos el programa de demostración.
+Confirmamos que desaparece del catálogo. Así completamos
+crear, guardar, ejecutar, editar y borrar.

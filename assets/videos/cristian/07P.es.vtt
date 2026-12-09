@@ -1,0 +1,72 @@
+WEBVTT
+
+1
+00:00:00.950 --> 00:00:06.646
+Seguiremos una tarea real del equipo, desde el tablero Kanban
+hasta sus commits y su integración en Git.
+
+2
+00:00:07.636 --> 00:00:17.279
+Abrimos el Project. Las columnas muestran el trabajo
+pendiente, en curso, en revisión y terminado. In Progress
+limita el trabajo a tres tareas, una por integrante.
+
+3
+00:00:18.269 --> 00:00:26.802
+Filtramos P2-001. La tarjeta aparece en Done. Abrimos su issue
+para leer el responsable, el entregable y los criterios que
+debe cumplir.
+
+4
+00:00:27.792 --> 00:00:35.664
+Aquí se pide un estado compartido y contratos de comunicación.
+Para comprobar el trabajo seguimos el enlace al pull request
+cuarenta y nueve.
+
+5
+00:00:36.654 --> 00:00:46.147
+En la terminal consultamos la rama feature de Cristian. Su
+nombre identifica al responsable y el trabajo de contratos. El
+pull request tiene develop como destino.
+
+6
+00:00:47.137 --> 00:00:56.972
+Git log muestra tres commits. Primero el contrato, después los
+ejemplos y finalmente su validación. Cada mensaje describe un
+cambio concreto y enlaza la tarea uno.
+
+7
+00:00:57.962 --> 00:01:06.047
+Con git show vemos qué archivos cambió el último commit.
+Incluye contratos bilingües, un documento de evidencia y las
+pruebas de los ejemplos.
+
+8
+00:01:07.037 --> 00:01:15.571
+Ejecutamos las pruebas del contrato. Las diecinueve pasan.
+Esta comprobación valida las estructuras y los datos de
+ejemplo incluidos en esa entrega.
+
+9
+00:01:16.561 --> 00:01:25.990
+En GitHub abrimos el pull request. Vemos la rama de origen,
+develop como destino y los tres commits. Files changed permite
+revisar el contenido antes de integrar.
+
+10
+00:01:26.980 --> 00:01:36.217
+La revisión debe comprobar los criterios y las pruebas. En
+este pull request la interfaz muestra cero revisiones
+formales, aunque la integración ya está registrada.
+
+11
+00:01:37.207 --> 00:01:45.933
+Volvemos a la terminal. El gráfico muestra el commit de merge
+y las dos líneas de trabajo que une. En GitHub, Merged
+confirma la integración del pull request.
+
+12
+00:01:46.923 --> 00:01:56.843
+La tarea está cerrada y su tarjeta figura en Done. Al cerrar
+trabajo, comprobamos juntos la evidencia, la revisión y la
+integración para que el tablero refleje el avance real.

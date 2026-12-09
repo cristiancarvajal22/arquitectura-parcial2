@@ -1,0 +1,66 @@
+WEBVTT
+
+1
+00:00:00.950 --> 00:00:08.267
+Vamos a comprobar el eco del teclado en la hoja Parcial 2. Al
+terminar, se deben ver ocho caracteres en la pantalla del
+simulador.
+
+2
+00:00:09.257 --> 00:00:16.319
+Desde el menú Simulador P2 abrimos la CPU visual. Elegimos
+Eco, teclado a LCD, y pulsamos Cargar programa.
+
+3
+00:00:17.309 --> 00:00:24.583
+Siguiente instrucción ejecuta primero MOV CX, 8. Pulsamos otra
+vez. La instrucción IN espera porque la cola está vacía.
+
+4
+00:00:25.573 --> 00:00:32.443
+En Teclado y LCD escribimos una H mayúscula y pulsamos Enviar.
+Fíjate en la cola justo debajo del campo.
+
+5
+00:00:33.433 --> 00:00:40.558
+La cola marca una de ocho posiciones ocupadas. La H ya entró
+al búfer del teclado. El LCD todavía está en blanco.
+
+6
+00:00:41.548 --> 00:00:48.844
+Pulsamos Siguiente instrucción para completar IN. La hoja
+muestra el cambio en DX: de cero a setenta y dos, el código de
+la H.
+
+7
+00:00:49.834 --> 00:00:58.581
+En la transferencia seleccionada, el emisor es MDR y el
+receptor es DX. El bus interno lleva 48 en hexadecimal. Es el
+mismo valor.
+
+8
+00:00:59.571 --> 00:01:07.699
+Un paso más ejecuta OUT. Aquí vemos dos cosas: la dirección
+física E8 y el dato 48 que viaja de MDR al LCD.
+
+9
+00:01:08.689 --> 00:01:14.662
+La H aparece en la primera posición. Escribimos los siete
+caracteres restantes y pulsamos Enviar.
+
+10
+00:01:15.652 --> 00:01:23.780
+La cola contiene OLA1234, en ese orden. Ahora pulsamos
+Continuo para que el bucle lea y escriba un carácter por
+vuelta.
+
+11
+00:01:24.770 --> 00:01:32.962
+El LCD muestra HOLA1234 y la cola queda vacía. La instrucción
+HALT termina el programa después de las ocho escrituras.
+
+12
+00:01:33.952 --> 00:01:44.491
+Repetimos la prueba en el motor local y leemos la RAM. Desde
+E0 están los bytes del teclado. Desde E8, los ocho bytes que
+forman HOLA1234 en el LCD.

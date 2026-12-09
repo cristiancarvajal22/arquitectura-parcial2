@@ -1,0 +1,62 @@
+WEBVTT
+
+1
+00:00:00.950 --> 00:00:07.521
+We will create, run and modify an addition program. Finally,
+we will remove this example from the catalog.
+
+2
+00:00:08.511 --> 00:00:14.335
+Open the ASM editor and catalog, then click New. Give the
+program a name so it is easy to identify later.
+
+3
+00:00:15.325 --> 00:00:23.218
+Enter four instructions. The first two load seven and five
+into AX and BX. ADD adds them, and HALT ends execution.
+
+4
+00:00:24.208 --> 00:00:30.928
+Click Save new. The message confirms that the program is in
+the catalog. Saving lets us reopen it later.
+
+5
+00:00:31.918 --> 00:00:39.214
+Click Load code and wait for confirmation. The CPU shows all
+four instructions, ready to execute.
+
+6
+00:00:40.204 --> 00:00:47.820
+Advance with Next instruction. First, AX receives seven. The
+listing and register change let us follow execution.
+
+7
+00:00:48.810 --> 00:00:54.399
+The next step loads five into BX. Both operands are now ready
+for addition.
+
+8
+00:00:55.389 --> 00:01:02.024
+ADD leaves twelve in AX. Executing HALT changes the status to
+Finished. The first result is now verified.
+
+9
+00:01:03.014 --> 00:01:10.694
+Return to the editor and change five to seven in the second
+instruction. Click Save changes to update the same program.
+
+10
+00:01:11.684 --> 00:01:18.489
+Reopen the selected program. The seven is still saved. Then
+load the updated code into the CPU.
+
+11
+00:01:19.479 --> 00:01:26.925
+Run the updated version. This time seven plus seven leaves
+fourteen in AX. The code change produced the expected result.
+
+12
+00:01:27.915 --> 00:01:36.917
+Finally, delete the demonstration program and confirm that it
+disappears from the catalog. This completes creating, saving,
+running, editing and deleting.

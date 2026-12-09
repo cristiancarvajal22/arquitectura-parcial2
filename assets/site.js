@@ -9,7 +9,7 @@
   let language='es',filter='all';
   try{if(localStorage.getItem('anunakis-language')==='en')language='en';}catch(_){}
   function node(tag,className,text){const element=document.createElement(tag);if(className)element.className=className;if(text!==undefined)element.textContent=text;return element;}
-  function safeUrl(value){try{const url=new URL(value);return url.protocol==='https:'?url:null;}catch(_){return null;}}
+  function safeUrl(value){if(!value)return null;try{const url=new URL(value,document.baseURI);return url.protocol==='https:'?url:null;}catch(_){return null;}}
   function youtubeId(url){if(!url)return null;const h=url.hostname.replace(/^www\./,'');let id=null;if(h==='youtu.be')id=url.pathname.slice(1);if(h==='youtube.com'||h==='m.youtube.com')id=url.searchParams.get('v');return /^[a-zA-Z0-9_-]{11}$/.test(id||'')?id:null;}
   function renderVideos(){
     const t=copy[language],shown=videos.filter(v=>filter==='all'||v.kind===filter);
@@ -19,7 +19,7 @@
       const label=node('span','badge',t[video.kind]);thumb.append(label,node('span','big-number',String(video.pair).padStart(2,'0')));
       body.append(node('small','',`${t.pair} ${video.pair} · ${video.owner}`),node('h3','',t.topics[video.pair-1]),node('p','',t[video.kind]));
       const url=safeUrl(video.url),captionsReady=video.ccEs&&video.ccEn;
-      if(url){const id=youtubeId(url);if(id){const iframe=document.createElement('iframe');iframe.src=`https://www.youtube-nocookie.com/embed/${id}`;iframe.title=`${t[video.kind]} · ${t.topics[video.pair-1]}`;iframe.loading='lazy';iframe.allow='accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share';iframe.allowFullscreen=true;thumb.replaceChildren(iframe);}const link=node('a','',t.videoWatch);link.href=url.href;link.target='_blank';link.rel='noopener noreferrer';body.append(link);if(!captionsReady)body.append(node('span','pending',t.captionsPending));}
+      if(url){if(video.file){const player=document.createElement('video');player.controls=true;player.preload='none';player.playsInline=true;player.src=video.file;player.setAttribute('aria-label',`${t[video.kind]} · ${t.topics[video.pair-1]}`);for(const lang of ['es','en']){const track=document.createElement('track');track.kind='subtitles';track.src=`${video.captions}.${lang}.vtt`;track.srclang=lang;track.label=lang==='es'?'Español':'English';track.default=lang===language;player.append(track);}thumb.replaceChildren(player);}const id=youtubeId(url);if(id){const iframe=document.createElement('iframe');iframe.src=`https://www.youtube-nocookie.com/embed/${id}`;iframe.title=`${t[video.kind]} · ${t.topics[video.pair-1]}`;iframe.loading='lazy';iframe.allow='accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share';iframe.allowFullscreen=true;thumb.replaceChildren(iframe);}const link=node('a','',t.videoWatch);link.href=url.href;link.target='_blank';link.rel='noopener noreferrer';body.append(link);if(!captionsReady)body.append(node('span','pending',t.captionsPending));}
       else body.append(node('span','pending',url?t.captionsPending:t.videoPending));
       article.append(thumb,body);grid.append(article);
     }

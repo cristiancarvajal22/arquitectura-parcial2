@@ -1,0 +1,70 @@
+WEBVTT
+
+1
+00:00:00.950 --> 00:00:06.646
+We will follow a real team task from the Kanban board to its
+commits and integration in Git.
+
+2
+00:00:07.636 --> 00:00:17.279
+Open the Project. The columns show pending, ongoing, reviewed
+and completed work. In Progress limits work to three tasks,
+one per team member.
+
+3
+00:00:18.269 --> 00:00:26.802
+Filter for P2-001. Its card appears in Done. Open the issue to
+read its owner, deliverable and acceptance criteria.
+
+4
+00:00:27.792 --> 00:00:35.664
+The task requires a shared state and communication contracts.
+To check the work, follow the link to pull request forty-nine.
+
+5
+00:00:36.654 --> 00:00:46.147
+In the terminal, inspect Cristian's feature branch. Its name
+identifies the owner and contract work. The pull request
+targets develop.
+
+6
+00:00:47.137 --> 00:00:56.972
+Git log shows three commits. First the contract, then
+examples, then validation. Each message describes a specific
+change and links task one.
+
+7
+00:00:57.962 --> 00:01:06.047
+Git show reveals the files changed by the last commit. They
+include bilingual contracts, an evidence document and tests
+for the examples.
+
+8
+00:01:07.037 --> 00:01:15.571
+Run the contract tests. All nineteen pass. This check
+validates the structures and sample data included in that
+delivery.
+
+9
+00:01:16.561 --> 00:01:25.990
+Open the pull request on GitHub. We see its source branch,
+develop as the target and three commits. Files changed lets us
+inspect the content before merging.
+
+10
+00:01:26.980 --> 00:01:36.217
+Review should check the criteria and tests. This pull request
+shows zero formal reviews, although its merge is already
+recorded.
+
+11
+00:01:37.207 --> 00:01:45.933
+Return to the terminal. The graph shows the merge commit and
+the two lines of work it joins. On GitHub, Merged confirms
+that the pull request was integrated.
+
+12
+00:01:46.923 --> 00:01:56.843
+The issue is closed and its card appears in Done. When closing
+work, we check evidence, review and integration together so
+the board reflects actual progress.

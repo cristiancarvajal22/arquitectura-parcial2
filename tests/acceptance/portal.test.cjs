@@ -33,9 +33,10 @@ test('portal exposes all eight theory/practice pairs with real owner distributio
   assert.equal(new Set(p.videos.map(v=>`${v.pair}/${v.kind}`)).size,16);
   assert.deepEqual(Object.fromEntries(['Joseph','Cristian','Marcelo'].map(name=>[name,p.videos.filter(v=>v.owner===name).length])),{Joseph:5,Cristian:5,Marcelo:6});
   assert.equal(p.grid.children.length,16);
-  assert.match(p.count.textContent,/5 de 16 publicados/);
-  assert.equal(p.grid.find('iframe').length,5);
+  assert.match(p.count.textContent,/11 de 16 publicados/);
+  assert.equal(p.grid.find('iframe').length,11);
   assert.equal(p.videos.filter(v=>v.owner==='Joseph'&&v.url&&v.ccEs===false&&v.ccEn===false).length,5);
+  assert.equal(p.videos.filter(v=>v.owner==='Marcelo'&&v.url&&v.ccEs===true&&v.ccEn===true).length,6);
 });
 
 test('switching language and filtering updates the gallery and documentation links',()=>{
@@ -51,17 +52,17 @@ test('switching language and filtering updates the gallery and documentation lin
 });
 
 test('HTTPS videos remain playable while pending captions are labelled honestly',()=>{
-  const p=portal();
-  p.videos[0].url='https://www.youtube.com/watch?v=abcdefghijk';p.videos[0].ccEs=true;
-  p.all.click();assert.equal(p.grid.find('iframe').length,6);
-  assert.match(p.grid.children[0].find('span').at(-1).textContent,/Subtítulos ES\/EN pendientes/);
-  p.videos[0].ccEn=true;p.all.click();
-  assert.equal(p.grid.find('iframe').length,6);
-  assert.match(p.grid.find('iframe')[0].src,/youtube-nocookie\.com\/embed\/abcdefghijk/);
-  assert.match(p.count.textContent,/6 de 16 publicados/);
-  assert.equal(p.grid.children[0].find('span').some(el=>el.textContent==='Subtítulos ES/EN pendientes'),false);
-  p.videos[0].url='javascript:alert(1)';p.all.click();
-  assert.equal(p.grid.find('iframe').length,5);
+  const p=portal(),i=p.videos.findIndex(v=>!v.url);
+  p.videos[i].url='https://www.youtube.com/watch?v=abcdefghijk';p.videos[i].ccEs=true;
+  p.all.click();assert.equal(p.grid.find('iframe').length,12);
+  assert.match(p.grid.children[i].find('span').at(-1).textContent,/Subtítulos ES\/EN pendientes/);
+  p.videos[i].ccEn=true;p.all.click();
+  assert.equal(p.grid.find('iframe').length,12);
+  assert.ok(p.grid.find('iframe').some(f=>/youtube-nocookie\.com\/embed\/abcdefghijk/.test(f.src)));
+  assert.match(p.count.textContent,/12 de 16 publicados/);
+  assert.equal(p.grid.children[i].find('span').some(el=>el.textContent==='Subtítulos ES/EN pendientes'),false);
+  p.videos[i].url='javascript:alert(1)';p.all.click();
+  assert.equal(p.grid.find('iframe').length,11);
 });
 
 test('page uses the supplied logo and accessible navigation landmarks',()=>{

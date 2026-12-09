@@ -1,49 +1,28 @@
-# Arquitectura - Segundo Parcial
+# Los Anunakis · Simulador de computadora de 8 bits
 
-Simulador de una computadora en **Google Sheets + JavaScript/Google Apps Script**.
+[English](README_EN.md)
 
-**Equipo:** Cristian, Marcelo y Joseph.
-**Cierre comunicado:** lunes 9 de noviembre de 2026 a las 10:00, hora de Bolivia (America/La_Paz).
-**Estado de esta rama:** motor integrado con pruebas locales y tres demos reproducibles. La instalación integrada en Sheets, la revisión entre compañeros y la comprobación desde otra cuenta deben verificarse antes de declarar la entrega terminada.
+Simulador de una computadora de 8 bits en Google Sheets y Apps Script. La CPU muestra registros, ALU, seis segmentos de bus, la micropalabra de 40 bits, paginación con FIFO, cachés L1I, L1D y L2, cola de teclado y una pantalla LCD de ocho caracteres.
 
-## Trabajo del equipo
-Las tareas y su avance se registran en el [tablero](https://github.com/users/cristiancarvajal22/projects/6). Cada tarjeta reúne la descripción, el trabajo a realizar, los criterios de aceptación y el entregable.
+## Ejecutar y demostrar
 
-Las primeras tres tareas definen los [datos y la comunicación](https://github.com/cristiancarvajal22/arquitectura-parcial2/issues/1), las [instrucciones y el mapa de memoria](https://github.com/cristiancarvajal22/arquitectura-parcial2/issues/2) y las [cachés y señales](https://github.com/cristiancarvajal22/arquitectura-parcial2/issues/3). Estos acuerdos serán la base para integrar los módulos.
+1. Abre la planilla del equipo y selecciona **Simulador P2 → Abrir CPU visual**.
+2. Elige **Aritmética**, **Eco** o **Accesos dispersos** y pulsa **Cargar programa**.
+3. Pulsa **Siguiente instrucción** para avanzar una instrucción y ver sus transferencias. **Continuo** repite ese recorrido con la pausa que elijas.
+4. Edita ASM en la CPU visual y guarda tus programas. Puedes preparar una multiplicación con dos números y enviar texto desde el teclado de la misma vista. El [manual de uso e instalación](docs/es/MANUAL.md) describe el catálogo y la micropalabra iluminada.
 
-El [índice de tareas](docs/BACKLOG.md) reúne las 48 tarjetas y el [glosario](docs/GLOSARIO.md) explica los términos del proyecto.
+## Documentación técnica
 
-## Cómo se reparte el trabajo
-Cada integrante tiene **16 tareas** y **57 puntos relativos de esfuerzo**. Los puntos sirven para comparar la carga; no son horas ni calificación. Las tareas combinan programación, pruebas, documentación y preparación de la defensa. Cada tarjeta tiene un responsable y criterios de finalización; no hay una persona fija asignada para revisar cada tarea. Los PR se comprueban entre compañeros, como pide la rúbrica.
+| Tema | Referencia en español |
+|---|---|
+| CPU, registros, ISA y mapa de memoria | [Arquitectura y repertorio de instrucciones](docs/es/ARQUITECTURA_ISA.md) |
+| Estado, interfaces y eventos | [Contratos compartidos](docs/es/CONTRATOS.md) |
+| Buses, arbitraje y control | [Buses](docs/es/BUSES.md) · [Micropalabra](docs/es/MICROPALABRA.md) |
+| Cachés y paginación | [Cachés y control](docs/es/CACHES_CONTROL.md) · [L2](docs/es/L2.md) · [Coherencia de páginas](docs/es/COHERENCIA_PAGINAS.md) · [Swap](docs/es/SWAP.md) |
+| Ejecución, CPU visual y espera de teclado | [Integración](docs/es/INTEGRACION.md) · [Reloj](docs/es/RELOJ.md) |
+| Equipo, organización y comprobaciones | [Equipo y verificación](docs/es/EQUIPO_Y_VERIFICACION.md) |
 
-Cuentas: Cristian = `cristiancarvajal22`; Marcelo = `marceloaguilera777`; Joseph = `JosephPerez725`.
-Marcelo ya tiene acceso al repositorio y sus 16 asignaciones de GitHub. Joseph ya publica commits y PR desde `JosephPerez725` y sus tareas están asignadas en GitHub.
-
-## Alcance
-- CPU con cuatro registros, operaciones e instrucciones; buses y señales que muestran cómo se mueve cada dato.
-- RAM de 256 B y memoria virtual de 512 B, con páginas de 32 B, FIFO y Swap.
-- Cachés L1I/L1D de 8 B y L2 de 32 B; teclado y LCD de ocho caracteres.
-- Editor, ensamblador y cargador; tres programas demo; hoja animada y documentación completa en español e inglés.
-
-Los detalles obligatorios están en la [arquitectura](docs/ARQUITECTURA.md) y la [rúbrica](docs/RUBRICA.md). La meta es cumplir el nivel Excelente en los 100 puntos grupales y 60 individuales; la nota dependerá del producto y de la defensa real.
-
-## Enlaces de trabajo
-- [GitHub Project](https://github.com/users/cristiancarvajal22/projects/6)
-- [Todas las issues](https://github.com/cristiancarvajal22/arquitectura-parcial2/issues)
-- [Organización y estructura](docs/ORGANIZACION.md)
-- [English documentation](README_EN.md)
-
-[Planilla del equipo](https://docs.google.com/spreadsheets/d/1VhOJ5jGlvC1rMByyLyrB1OWXCSWokwGDJDajLnvnqLE/edit). Existe y se comprobaron previamente vistas aisladas; la versión integrada y el acceso de evaluación requieren comprobación real.
-
-## Ejecutar esta versión
-
-- [Manual ES](docs/es/MANUAL.md) · [Manual EN](docs/en/MANUAL.md).
-- [Paquete único de Apps Script](dist/SimuladorP2.gs): instalar en el proyecto vinculado y ejecutar `P2_Setup`.
-- [Integración y buses](docs/es/INTEGRACION.md) · [Resultados y trazas de las demos](docs/evidence/integration/demos.json).
-- [Guion de Marcelo](docs/es/DEFENSA_MARCELO.md) · [Auditoría y pendientes](docs/evidence/MARCELO_AUDIT.md).
-- [Guion de Cristian](docs/evidence/P2-040.md) · [Auditoría de sus 16 tareas](docs/evidence/P2-046.md) · [Regresión de los paquetes](docs/evidence/P2-043.md).
-
-Pruebas sin dependencias npm:
+## Construir y verificar localmente
 
 ```sh
 node scripts/prepare-test-deps.cjs
@@ -52,17 +31,7 @@ node --test tests/contracts/*.mjs tests/unit/*.mjs tests/unit/*.cjs tests/integr
 node scripts/demo-evidence.cjs --check
 ```
 
-Las ramas originales de los compañeros se integraron preservando sus commits. Los módulos de terceros del equipo no se presentan como código original de Marcelo.
-
-## Evidencias y especificaciones
-
-
-- [Matriz G1–G7 e I1–I4](docs/es/EVIDENCIAS.md)
-- [ISA y mapa de memoria](docs/ISA_MAPA_MEMORIA.md)
-- [Módulo cuántico: teoría, hardware y estado de Bell en Qiskit](docs/es/CUANTICA.md) · [script](quantum/bell_state.py)
-- [Micro-palabra y pruebas (PR #62)](https://github.com/cristiancarvajal22/arquitectura-parcial2/pull/62)
-- [Contrato de cachés y señales (PR #60)](https://github.com/cristiancarvajal22/arquitectura-parcial2/pull/60)
-- [Planilla y manual: estado de verificación](docs/es/EVIDENCIAS.md#pendientes-de-entrega)
+El paquete de Apps Script se genera desde el código con `node scripts/build-marcelo.cjs`. El [manual](docs/es/MANUAL.md) explica la instalación vinculada y las comprobaciones en la planilla.
 
 ## Adaptador alternativo del equipo
 

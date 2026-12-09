@@ -115,7 +115,7 @@ Reproduce on `feature/cristian/test-cpu-buses`: `node scripts/cpu-bus-trace.cjs`
 
 ## Evidence and remaining work
 
-[Source ISA](../ISA_MAPA_MEMORIA.md), [shared contract](CONTRACTS.md),
+[shared contract](CONTRACTS.md),
 [bus PR #52](https://github.com/cristiancarvajal22/arquitectura-parcial2/pull/52),
 [ALU PR #53](https://github.com/cristiancarvajal22/arquitectura-parcial2/pull/53),
 [keyboard PR #56](https://github.com/cristiancarvajal22/arquitectura-parcial2/pull/56).

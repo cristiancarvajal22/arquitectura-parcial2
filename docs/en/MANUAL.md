@@ -2,7 +2,7 @@
 
 Owner: Marcelo · issue #38.
 
-[Español](../es/MANUAL.md) · [Team spreadsheet](https://docs.google.com/spreadsheets/d/1VhOJ5jGlvC1rMByyLyrB1OWXCSWokwGDJDajLnvnqLE/edit)
+[Español](../es/MANUAL.md)
 
 ## Install the integrated build
 
@@ -18,10 +18,9 @@ Owner: Marcelo · issue #38.
 Execution remains disabled for a `proposal` profile. Activation explicitly selects `team-integration-40-v1`; it does not rewrite historical contract examples.
 
 ## Programs and controls
+Open **Simulador P2 → Abrir CPU visual**. Select **Siguiente instrucción** to advance to the next instruction boundary, HALT, or a keyboard wait. Representative events are animated with the actual control word bits illuminated. **Continuo** repeats the same step with the pause selected in Configuración y memoria. Open **Configuración y memoria** for microstepping, reset, and connection recovery.
 
-Select a demo and click **Cargar demo**. **STEP** commits one microstep. **RUN** schedules batches of at most eight microsteps from the browser, without a blocking server loop. **PAUSA** stops scheduling; let an outstanding request finish before another action. **RESET** clears the program, ordinary RAM, Swap, caches, metrics, and input queue while retaining the selected profile. Reload a program after Reset.
-
-For custom programs, write one assembly line per cell in **Editor**, starting at A2, then click **Cargar código de la hoja Editor**. The whole source is validated before replacing persistent state. The loader preserves source-line/address/byte mappings and rejects code in the I/O page and branches to invalid instruction boundaries.
+Select a demo and click **Cargar programa**. The loader validates the entire source, preserves the source-line/address map, and rejects code in the I/O page or jumps that target invalid instruction boundaries.
 
 | Demo | Expected result |
 |---|---|
@@ -29,7 +28,9 @@ For custom programs, write one assembly line per cell in **Editor**, starting at
 | Echo | Send ABCDEFGH through the keyboard: LCD=ABCDEFGH, queue empty, cursor 0 |
 | Scattered accesses | DX=71; page faults, FIFO replacement and Dirty-victim saves are visible |
 
-An empty keyboard suspends the same IN instruction. Send characters and continue with RUN. Pause before switching from RUN to STEP. Input that exceeds queue capacity is rejected atomically.
+An empty keyboard suspends the same IN instruction. Send characters and continue with **Siguiente instrucción** or **Continuo**. Input that exceeds queue capacity is rejected atomically.
+
+Each instruction updates the CPU panel, the trace, and any memory, cache or peripheral view affected by its confirmed events. Select Buscar, Decodificar, Ejecutar, or Guardar to review the same instruction. The menu option **Simulador P2 → Actualizar hojas de detalle** redraws all views from the current state.
 
 ## Panels
 
@@ -56,9 +57,20 @@ Cells are views, not a second source of simulator state. Direct edits to RAM/MMU
 
 This matches the team's RAM, keyboard, assembler and L2 modules. Older PA 240/248 examples are illustrative, not the integration profile.
 
+## Manage your programs
+1. Select **Nuevo**, then enter a name and assembly source in the panel. The panel validates the source when you save or load it.
+2. Use **Guardar nuevo** to create an entry. Select a program, choose **Abrir seleccionado**, and use **Guardar cambios** to persist an edit.
+3. **Cargar código** assembles the draft and **Cargar programa** assembles the saved version. Run one instruction at a time or continuously. Choose **Eliminar** and confirm to remove an entry.
+
+Under **Operaciones con dos números**, choose addition, subtraction, or multiplication, enter two integers from 0 to 255, and select **Cargar operación**. For 8 × 4, AX holds 32. Results are stored modulo 256. Advance through `STORE [300], AX` to write the result to virtual address 300. The CPU and RAM tab show the physical address and cell once the page is mapped. **Eventos de la instrucción** shows the transfers through MDR to RAM.
+
+In Echo, type up to eight printable ASCII characters, such as HOLA1234. Select **Enviar** and continue. The queue shows pending input and the LCD shows output.
+
+The diagram marks drivers and receivers with different colors and animates confirmed routes. The control display illuminates the active bits of the 40-bit word. **Traza** retains every committed microstep.
+
 ## Evidence and remaining checks
 
-Local tests execute all three demos through the real motor. Sheets adapter tests use simulated services; their results do not establish a live deployment. Traces are in [evidence/integration](../evidence/integration).
+Local tests execute all three demos through the real motor. Sheets adapter tests use simulated services; their results do not establish a live deployment. Traces are in [evidence/integration](../evidence/integration/demos.json).
 
 Record actual results for installation, integrated screenshots, and a second person's installation from another computer. Earlier standalone MMU/LCD screenshots are not substitutes.
 

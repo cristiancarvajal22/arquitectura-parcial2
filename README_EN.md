@@ -38,6 +38,7 @@ Install the bundle in the bound Apps Script project and run `P2_Setup`. Local re
 
 - [G1–G7 and I1–I4 matrix](docs/en/EVIDENCE.md)
 - [ISA and memory map](docs/ISA_MAPA_MEMORIA.md)
+- [Quantum module: theory, hardware and the Bell state in Qiskit](docs/en/QUANTUM.md) · [script](quantum/bell_state.py)
 - [Micro-word and tests (PR #62)](https://github.com/cristiancarvajal22/arquitectura-parcial2/pull/62)
 - [Cache and signal contract (PR #60)](https://github.com/cristiancarvajal22/arquitectura-parcial2/pull/60)
 - [Project board](https://github.com/users/cristiancarvajal22/projects/6)

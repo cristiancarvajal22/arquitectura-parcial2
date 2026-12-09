@@ -68,7 +68,8 @@ function cpuDecodeInstruction(bytes) {
   var definition = definitions[opcode];
 
   if (!definition) {
-    return invalid("Opcode desconocido: " + opcode + ".");
+    return invalid("Opcode desconocido: " +
+      Number(opcode).toString(16).toUpperCase().padStart(2, "0") + "h.");
   }
 
   var format = definition.format;

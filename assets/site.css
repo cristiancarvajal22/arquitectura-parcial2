@@ -10,3 +10,8 @@
 @media(max-width:700px){.wrap{width:min(100% - 32px,1180px)}.header-inner{min-height:72px;flex-wrap:wrap;padding:11px 0;gap:10px}.brand img{width:42px;height:42px}.brand strong{font-size:12px}.language{margin-left:auto}.navigation{order:3;width:100%;justify-content:space-between;gap:4px;overflow:auto;padding:4px 0}.navigation a{white-space:nowrap}.hero{grid-template-columns:1fr;gap:34px;padding-top:55px;padding-bottom:65px}.hero-art{max-width:480px;margin:auto}.section{padding:60px 0}.section-heading{display:block}.section-heading p{margin-top:15px}.architecture-grid,.resources-grid{grid-template-columns:1fr}.concept{min-height:auto;padding:23px}.video-grid{grid-template-columns:1fr 1fr}.video-controls{align-items:flex-start;flex-direction:column}.footer .wrap{flex-wrap:wrap;padding:20px 0}.footer span:nth-child(2){order:3;width:100%}}
 @media(max-width:480px){.video-grid{grid-template-columns:1fr}.hero .actions .button{width:100%;text-align:center}.video-card{min-height:230px}.video-thumb{height:112px}.filters{flex-wrap:wrap}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*:before,*:after{transition-duration:.01ms!important;animation-duration:.01ms!important}}
+.person img.portrait{width:84px;height:84px;object-fit:cover;border:2px solid #d7cfbd;background:#c9b795}
+.person p{font-size:13px;line-height:1.6}
+.portrait-cristian{object-position:62% 25%}
+.portrait-marcelo{object-position:50% 36%}
+.portrait-joseph{object-position:62% 50%}

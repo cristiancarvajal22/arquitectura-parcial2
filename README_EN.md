@@ -32,3 +32,7 @@ node scripts/demo-evidence.cjs --check
 ```
 
 The Apps Script bundle is generated from source with `node scripts/build-marcelo.cjs`. The [user manual](docs/en/MANUAL.md) explains the bound installation and separate live checks.
+
+## Preserved alternative adapter
+
+Joseph's instruction-level adapter remains in `src/core/simulator.js`, `src/sheets/app.js` and `dist/Simulador.gs` (built with `scripts/build-app.cjs`). Marcelo's microstep bundle is `dist/SimuladorP2.gs` (built with `scripts/build-marcelo.cjs`, initialized with `P2_Setup`). Use one package/motor per execution. Both adapters retain their authorship and have separate entry points.

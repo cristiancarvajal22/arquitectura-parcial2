@@ -367,7 +367,8 @@ function cpuDecodeInstruction(bytes) {
   var definition = definitions[opcode];
 
   if (!definition) {
-    return invalid("Opcode desconocido: " + opcode + ".");
+    return invalid("Opcode desconocido: " +
+      Number(opcode).toString(16).toUpperCase().padStart(2, "0") + "h.");
   }
 
   var format = definition.format;
@@ -2026,6 +2027,13 @@ var P2Machine = (function () {
     'En_L2','Ld_L2','En_SWAP','Ld_SWAP','En_MMU','Ld_MMU']);
   function copy(x) { return JSON.parse(JSON.stringify(x)); }
   function fail(code, message) { var e = new Error(message || code); e.code = code; throw e; }
+  // Alertas legibles: número en hexadecimal con sufijo h (ej. 4 -> 004h).
+  function hx(n, width) { return Number.isInteger(n) ? n.toString(16).toUpperCase().padStart(width || 2, '0') + 'h' : String(n); }
+  var ACCESS_NAMES = { fetch: 'búsqueda de instrucción', read: 'lectura', write: 'escritura' };
+  function memoryAlert(s, m, error) {
+    return 'Acceso a memoria rechazado: ' + error.message + ' (dirección virtual ' + hx(m.va, 3) + ', ' +
+      (ACCESS_NAMES[m.kind] || m.kind) + ', instrucción en PC ' + hx(s.cpu.control.machine.instructionStart, 3) + ').';
+  }
   function byte(v) { if (!Number.isInteger(v) || v < 0 || v > 255) fail('OUT_OF_RANGE'); }
   function signals(active) { var s={}; SIGNALS.forEach(function(k){s[k]=false;});
     Object.keys(active||{}).forEach(function(k){if(!Object.prototype.hasOwnProperty.call(s,k)||typeof active[k]!=='boolean')fail('INVALID_SIGNALS',k);s[k]=active[k];});
@@ -2121,7 +2129,7 @@ var P2Machine = (function () {
   function memoryTick(s,ctx){
     var m=s.execution.pendingRequest;if(!m)fail('UNKNOWN_REQUEST');ctx.va=m.va;ctx.kind='memory-'+m.stage;
     if(m.stage==='translate'){
-      var tr=mmuResolveAccess(s,{va:m.va,kind:m.kind,io:m.io,endpoint:m.endpoint});if(!tr.ok)fail(tr.error.code,tr.error.message);
+      var tr=mmuResolveAccess(s,{va:m.va,kind:m.kind,io:m.io,endpoint:m.endpoint});if(!tr.ok)fail(tr.error.code,memoryAlert(s,m,tr.error));
       if(tr.status==='pageFault'){
         var d=PageFifo.select({revision:s.revision,frames:s.ram.frames,queue:s.mmu.fifo},tr.vpn);
         m.vpn=tr.vpn;m.pfn=d.pfn;m.victim=d.victim;m.victimDirty=d.victim!==null&&s.mmu.pages[d.victim].dirty;m.index=0;m.stage=m.victimDirty?'save-page':'invalidate';
@@ -2213,14 +2221,14 @@ var P2Machine = (function () {
     var m=s.cpu.control.machine;ctx.kind='cpu-'+m.phase+'-'+m.stage;
     if(m.phase==='fetch'){
       if(m.stage==='address'){
-        if(s.cpu.ir.loadedBytes===0){if(s.program.starts.indexOf(s.cpu.pc)===-1)fail('INVALID_INSTRUCTION_BOUNDARY');m.instructionStart=s.cpu.pc;}
+        if(s.cpu.ir.loadedBytes===0){if(s.program.starts.indexOf(s.cpu.pc)===-1)fail('INVALID_INSTRUCTION_BOUNDARY','El PC ('+hx(s.cpu.pc,3)+') no apunta al inicio de una instrucción del programa.');m.instructionStart=s.cpu.pc;}
         ctx.va=s.cpu.pc;tx(s,ctx,[port('PC','internalAddress',['cpu','pc'],9),port('MAR','internalAddress',['cpu','mar'],9)],{En_PC:true,Ld_MAR:true},null);m.stage='request';
       }else if(m.stage==='request'){startMemory(s,'fetch',s.cpu.mar,false,null,'fetch-'+m.sequence+'-'+s.cpu.ir.loadedBytes);m.stage='wait';}
       else if(m.stage==='wait'){var done=memoryTick(s,ctx);if(done==='waiting')return 'waiting';if(done===true)m.stage='ir';}
       else if(m.stage==='ir'){
         tx(s,ctx,[port('MDR','internalData',['cpu','mdr'],8),port('IR','internalData',['cpu','ir','bytes',s.cpu.ir.loadedBytes],8)],{En_MDR:true,Ld_IR:true},null);s.cpu.ir.loadedBytes++;m.stage='increment';
       }else if(m.stage==='increment'){addressTo(s,ctx,s.cpu.pc+1,'PC');m.stage=s.cpu.ir.loadedBytes===4?'decode':'address';}
-      else if(m.stage==='decode'){var d=cpuDecodeInstruction(s.cpu.ir.bytes);if(!d.ok)fail(d.error.code,d.error.message);s.cpu.ir.decoded=d.instruction;m.steps=cpuBuildExecutionPlan(s.cpu.ir.bytes).steps;m.execIndex=0;m.phase='execute';m.stage='operation';}
+      else if(m.stage==='decode'){var d=cpuDecodeInstruction(s.cpu.ir.bytes);if(!d.ok)fail(d.error.code,'Instrucción inválida en PC '+hx(m.instructionStart,3)+' (bytes '+s.cpu.ir.bytes.map(function(b){return hx(b);}).join(' ')+'): '+d.error.message);s.cpu.ir.decoded=d.instruction;m.steps=cpuBuildExecutionPlan(s.cpu.ir.bytes).steps;m.execIndex=0;m.phase='execute';m.stage='operation';}
       else fail('INVALID_STAGE');return false;
     }
     var op=m.steps[m.execIndex];if(!op)fail('INVALID_STAGE');ctx.kind='cpu-'+op.operation.toLowerCase().replace(/_/g,'-');var p=op.parameters;

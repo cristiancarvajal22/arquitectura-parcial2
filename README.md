@@ -32,3 +32,7 @@ node scripts/demo-evidence.cjs --check
 ```
 
 El paquete de Apps Script se genera desde el código con `node scripts/build-marcelo.cjs`. El [manual](docs/es/MANUAL.md) explica la instalación vinculada y las comprobaciones en la planilla.
+
+## Adaptador alternativo del equipo
+
+Se conserva el coordinador por instrucción de Joseph: `src/core/simulator.js`, `src/sheets/app.js` y `dist/Simulador.gs`, generado con `scripts/build-app.cjs`. El paquete de micro-pasos de Marcelo es `dist/SimuladorP2.gs`, generado con `scripts/build-marcelo.cjs`, y se instala con `P2_Setup`. Usar un solo paquete/motor por ejecución. La diferencia entre STEP por instrucción y STEP por micro-paso se documenta en [la evidencia de Joseph](docs/evidence/INTEGRACION_FINAL.md) y [la integración de Marcelo](docs/es/INTEGRACION.md).

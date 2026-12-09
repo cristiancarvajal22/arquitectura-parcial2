@@ -2,7 +2,7 @@
 
 Responsable: Marcelo · tarea #38.
 
-[English](../en/MANUAL.md) · [Planilla del equipo](https://docs.google.com/spreadsheets/d/1VhOJ5jGlvC1rMByyLyrB1OWXCSWokwGDJDajLnvnqLE/edit)
+[English](../en/MANUAL.md)
 
 ## Instalar la versión integrada
 
@@ -18,15 +18,9 @@ Responsable: Marcelo · tarea #38.
 El motor permanece bloqueado si el perfil tiene estado `proposal`. La activación selecciona explícitamente el perfil `team-integration-40-v1`; no modifica los ejemplos históricos del contrato.
 
 ## Cargar y ejecutar
+Abre **Simulador P2 → Abrir CPU visual**. Pulsa **Siguiente instrucción** para avanzar hasta el siguiente límite de instrucción, HALT o espera de teclado. La animación presenta los eventos representativos de la instrucción y enciende los bits reales de la micropalabra. **Continuo** repite ese avance con la pausa elegida en Configuración y memoria. En **Configuración y memoria** puedes avanzar un micropaso, reiniciar o recuperar la conexión.
 
-- Elegir una de las tres demos y pulsar **Cargar demo**.
-- **STEP** confirma un micro-paso, con como máximo una transferencia de datos/dirección por segmento.
-- **RUN** agenda lotes de hasta ocho micro-pasos desde el navegador. La interfaz no usa un bucle de espera en el servidor.
-- **PAUSA** detiene el agendamiento y cambia el modo a pausa. Esperar a que termine una petición en curso antes de iniciar otra acción.
-- **RESET** crea un estado nuevo, limpia programa, RAM ordinaria, Swap, cachés, métricas y cola; preserva el perfil elegido. Volver a cargar una demo antes de ejecutar.
-- Para introducir código propio, editar **Editor**, una línea ASM por celda desde A2, y pulsar **Cargar código de la hoja Editor**. Se valida todo el programa antes de sustituir el estado.
-
-El cargador conserva el mapa de línea fuente → dirección → bytes. No permite programas que invadan la página 15 de E/S, ni saltos fuera de una frontera de instrucción reconocida.
+Selecciona una demo y pulsa **Cargar programa**. El cargador valida el código completo, conserva el mapa entre líneas y direcciones, y rechaza código en la página de E/S o saltos a direcciones que no inician una instrucción.
 
 ## Demos y resultados esperados
 
@@ -36,7 +30,9 @@ El cargador conserva el mapa de línea fuente → dirección → bytes. No permi
 | Eco | Cargar; escribir ABCDEFGH y enviar al teclado; ejecutar | LCD=ABCDEFGH; cola vacía; cursor 0 |
 | Accesos dispersos | Cargar y ejecutar | DX=71; fallos de página, FIFO y guardados de víctimas Dirty visibles |
 
-En Eco, ejecutar con la cola vacía deja pendiente la misma instrucción IN. Enviar caracteres y continuar con RUN. Si se quiere usar STEP después de RUN, pulsar PAUSA primero. Una cola llena rechaza una entrada que no cabe sin aceptar una parte oculta.
+En Eco, ejecutar con la cola vacía deja pendiente la misma instrucción IN. Envía caracteres y continúa con **Siguiente instrucción** o **Continuo**. Una cola llena rechaza una entrada que no cabe sin aceptar una parte oculta.
+
+Cada instrucción actualiza la CPU, Traza y las hojas de memoria, caché o periféricos afectados por sus eventos confirmados. Pulsa Buscar, Decodificar, Ejecutar o Guardar para revisar la misma instrucción. **Simulador P2 → Actualizar hojas de detalle** vuelve a dibujar todas las vistas desde el estado actual.
 
 ## Leer los paneles
 
@@ -63,9 +59,20 @@ La hoja es una vista. Editar sus celdas de RAM o MMU no modifica el estado persi
 
 Este mapa coincide con RAM, teclado, ensamblador y caché L2 del equipo. Los ejemplos antiguos que usaban PA 240/248 son ilustrativos, no el perfil de integración.
 
+## Administrar programas
+1. Pulsa **Nuevo** y escribe el nombre y el código ASM en el panel. **Verificar Editor** muestra el tamaño en bytes o los errores por línea.
+2. Usa **Guardar nuevo** para crear una entrada. Selecciona un programa, pulsa **Abrir seleccionado** y usa **Guardar cambios** para persistir la edición.
+3. **Cargar código** ensambla el borrador y **Cargar programa** ensambla la versión guardada. Ejecuta por instrucción o en continuo. Para borrar una entrada, usa **Eliminar** y confirma.
+
+En **Operaciones con dos números**, elige suma, resta o multiplicación, escribe dos enteros entre 0 y 255 y pulsa **Cargar operación**. En 8 × 4, AX queda en 32. El resultado se guarda módulo 256. Avanza hasta `STORE [300], AX` para escribir el resultado en la dirección virtual 300. La CPU y la pestaña RAM indican la dirección física y la celda cuando la página está presente. **Eventos de la instrucción** muestra la transferencia por MDR hacia RAM.
+
+En Eco, escribe hasta ocho caracteres ASCII, por ejemplo HOLA1234. Pulsa **Enviar** y avanza. La cola muestra los caracteres pendientes y el LCD muestra los emitidos.
+
+El diagrama distingue emisores y receptores por color y anima los recorridos confirmados. La cuadrícula muestra los 40 bits de la micropalabra, con los activos iluminados. **Traza** conserva todos los micropasos confirmados.
+
 ## Pruebas y límites de la evidencia
 
-Las pruebas locales verifican las tres demos mediante el motor real y comprueban el adaptador de Sheets con servicios simulados. Las trazas están en [evidence/integration](../evidence/integration).
+Las pruebas locales verifican las tres demos mediante el motor real y comprueban el adaptador de Sheets con servicios simulados. Las trazas están en [evidence/integration](../evidence/integration/demos.json).
 
 La validación desde otra computadora, la instalación de este paquete en la planilla y las capturas de la versión integrada deben registrarse con resultados reales. La vista aislada anterior de MMU/LCD no sustituye esa validación.
 

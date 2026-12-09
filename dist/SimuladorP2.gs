@@ -2105,9 +2105,10 @@ var P2Machine = (function () {
     var sig=ctx.signals||signals({});if(!ctx.transferred)next.buses=buses();
     var word=0;SIGNALS.forEach(function(k,i){if(sig[k])word+=Math.pow(2,i);});
     ['internalControl','externalControl'].forEach(function(k){next.buses[k]={widthBits:40,domain:'control',level:'driven',value:word,drivers:['UC'],receivers:[]};});
-    next.revision=before.revision+1;next.clock={cycle:before.clock.cycle+1,microStep:before.clock.microStep+1,phase:ctx.kind};
+    next.revision=before.revision+1;
+    next.clock={cycle:ctx.resetClock?0:before.clock.cycle+1,microStep:ctx.resetClock?0:before.clock.microStep+1,phase:ctx.kind};
     next.cpu.control.phase=ctx.kind;next.cpu.control.microStep=next.clock.microStep;next.cpu.control.signals=sig;next.cpu.control.word=word;
-    next.metrics.committedMicroSteps=before.metrics.committedMicroSteps+1;
+    next.metrics.committedMicroSteps=ctx.resetClock?0:before.metrics.committedMicroSteps+1;
     var delta=[];changes(before,next,'',delta);
     var event={schemaVersion:1,id:before.lastEvent?before.lastEvent.id+1:1,requestId:id,
       revisionBefore:before.revision,revisionAfter:next.revision,cycle:next.clock.cycle,microStep:next.clock.microStep,
@@ -2200,6 +2201,8 @@ var P2Machine = (function () {
     if(m.stage==='write-l2'){var hit=UnifiedL2.lookup(s.caches.l2,m.pa);lookup(s,m,'l2',hit.status,ctx);m.slot=hit.status==='hit'?hit.index:null;m.stage='write-ram';return false;}
     if(m.stage==='write-ram'){
       tx(s,ctx,[port('MDR','externalData',['cpu','mdr'],8),port('RAM','externalData',['ram','bytes',m.pa],8)],{En_MDR:true,Ld_RAM:true,Write:true,Mem_W:true},m.pa);
+      ctx.bytes=[s.cpu.mdr];
+      s.execution.lastRamWrite={va:m.va,pa:m.pa,value:s.cpu.mdr};
       var pg=s.mmu.pages[m.translation.vpn];pg.dirty=true;pg.referenced=true;
       if(s.caches.l1i.valid&&s.caches.l1i.tag===Math.floor(m.pa/8))s.caches.l1i=InstructionCache.invalidate(s.caches.l1i);
       m.stage='write-copy-l1';return false;
@@ -2275,12 +2278,12 @@ var P2Machine = (function () {
       return commit(before,next,ctx,request.requestId);
     }catch(e){return {status:'rejected',requestId:request?request.requestId:null,error:{code:e.code||'INVALID_STATE',message:e.message,details:{}}};}
   }
-  function load(state,source,origin){
+  function load(state,source,origin,resetClock){
     var parsed=AsmParser.assemble(source,origin);if(!parsed.ok)return {status:'rejected',error:{code:'ASSEMBLY_ERROR',message:'Código inválido',details:parsed.errors}};
     if(!parsed.instructions.length)return {status:'rejected',error:{code:'EMPTY_PROGRAM',message:'Programa vacío'}};
     var next=create(state.profile),image=Array(512).fill(0);parsed.bytes.forEach(function(b,i){image[parsed.origin+i]=b;});next.swap=swapCreate(image);
     next.cpu.pc=parsed.origin;next.program={source:source,origin:parsed.origin,starts:parsed.instructions.map(function(i){return i.address;}),sourceMap:parsed.instructions.map(function(i){return {line:i.line,address:i.address,bytes:i.bytes.slice()};})};
-    var ctx={kind:'program-load'};return commit(state,next,ctx,'load-'+state.revision);
+    var ctx={kind:'program-load',resetClock:resetClock===true};return commit(state,next,ctx,'load-'+state.revision);
   }
   function type(state,text){
     try{check(state);if(typeof text!=='string'||!text.length||text.length+state.io.keyboard.count>8)fail('KBD_FULL');
@@ -2381,10 +2384,11 @@ function clockController(store, lock, motor, resetter) {
       if (!record) throw new Error('NOT_INITIALIZED');
       if (!request || !Number.isSafeInteger(request.sequence) || request.sequence < 1 ||
           !Number.isSafeInteger(request.expectedRevision) || request.expectedRevision < 0 ||
-          ['step','run','pause','reset'].indexOf(request.action) === -1) throw new Error('INVALID_REQUEST');
-      var limit = request.action === 'run' ? request.limit : 1;
-      if (!Number.isInteger(limit) || limit < 1 || limit > 8) throw new Error('INVALID_BATCH');
-      var key = JSON.stringify([request.epoch, request.sequence, request.expectedRevision, request.action, limit]);
+          ['step','instruction','run','fast','pause','reset'].indexOf(request.action) === -1) throw new Error('INVALID_REQUEST');
+      var fast = request.action === 'fast', instruction = request.action === 'instruction';
+      var limit = fast || request.action === 'run' ? request.limit : instruction ? 192 : 1;
+      if (!Number.isInteger(limit) || limit < 1 || limit > (instruction ? 192 : fast ? 64 : 8)) throw new Error('INVALID_BATCH');
+      var key = JSON.stringify([request.epoch, request.sequence, request.expectedRevision, request.action, instruction ? 64 : limit]);
       if (record.receipt && record.receipt.key === key) return clockClone(record.receipt.result);
       if (request.epoch !== record.epoch) throw new Error('STALE_SESSION');
       if (request.sequence !== record.sequence + 1) throw new Error('STALE_REQUEST');
@@ -2417,8 +2421,10 @@ function clockController(store, lock, motor, resetter) {
           if (next.profile.status !== 'ready' || !Array.isArray(next.profile.pendingIssues) || next.profile.pendingIssues.length) throw new Error('INVALID_PROFILE');
           if (next.execution.mode === 'halted') throw new Error('HALTED');
           if (['idle','paused','running'].indexOf(next.execution.mode) === -1) throw new Error('RESET_REQUIRED');
-          if (request.action === 'step' && next.execution.mode === 'running') throw new Error('PAUSE_FIRST');
-          mode(request.action === 'run' ? 'running' : 'paused');
+          if ((request.action === 'step' || instruction) && next.execution.mode === 'running') throw new Error('PAUSE_FIRST');
+          mode(fast || request.action === 'run' ? 'running' : 'paused');
+          var startInstruction = instruction ? next.cpu.control.machine.sequence : null;
+          var traceSize = 0;
           for (var i=0; i<limit; i++) {
             var result = motor(clockClone(next), {requestId:record.epoch+':'+request.sequence+':'+i,
               expectedRevision:next.revision});
@@ -2431,11 +2437,19 @@ function clockController(store, lock, motor, resetter) {
             next = clockClone(result.state); events = events.concat(clockClone(result.events));
             status = result.status;
             if (status === 'pending' || next.execution.mode === 'halted') break;
+            if (instruction && next.cpu.control.machine.sequence !== startInstruction) break;
+            if (fast || instruction) {
+              // Reserve space for the saved state and receipt in the two-slot store.
+              traceSize += JSON.stringify(result.events).replace(/[^\x00-\x7f]/g, '......').length;
+              if (traceSize >= (instruction ? 88000 : 56000)) break;
+            }
           }
         }
         record.sequence = request.sequence;
       }
       var output = {status:status, epoch:record.epoch, sequence:record.sequence, state:next, events:events};
+      if (instruction) output.instructionComplete = next.execution.mode === 'halted' ||
+        next.cpu.control.machine.sequence !== startInstruction;
       record.state=next; record.receipt={key:key,result:output};
       store.save(record); // The UI receives no events before durable publication succeeds.
       return clockClone(output);
@@ -2546,8 +2560,11 @@ function P2_Clock() {
   });
 }
 function P2_InstallMenu(){SpreadsheetApp.getUi().createMenu('Simulador P2')
-  .addItem('Preparar y abrir controles','P2_Setup').addItem('Abrir controles','P2_OpenControls').addToUi();}
+  .addItem('Abrir CPU visual','P2_OpenCpu').addItem('Abrir controles','P2_OpenControls')
+  .addItem('Actualizar hojas de detalle','P2_RefreshSheets')
+  .addItem('Preparar y abrir controles','P2_Setup').addToUi();}
 function P2_Setup(){var record=P2_Clock().initialize();P2_Render(record.state);P2_EnsureSheet('Traza');
+  P2_CatalogList();
   var editor=P2_EnsureSheet('Editor');if(!editor.getRange('A2').getValue())P2_WriteEditor(P2Catalog.get('arithmetic').source);
   P2_InstallMenu();P2_OpenControls();}
 function P2_EnsureSheet(name){var ss=SpreadsheetApp.getActiveSpreadsheet();return ss.getSheetByName(name)||ss.insertSheet(name);}
@@ -2557,7 +2574,22 @@ function P2_EnsureGrid(sheet,rows,columns){
   if(currentColumns<columns)sheet.insertColumnsAfter(currentColumns,columns-currentColumns);
 }
 function P2_Read(){return P2_Clock().read();}
+// Keep projection writes in the same order as committed simulator commands.
+function P2_Projection(action){
+  var lock=LockService.getDocumentLock&&LockService.getDocumentLock();
+  if(!lock)return action();
+  if(!lock.tryLock(0))throw new Error('BUSY');
+  try{
+    var result=action();
+    SpreadsheetApp.flush();
+    return result;
+  }finally{lock.releaseLock();}
+}
+function P2_RefreshSheets(){return P2_Projection(function(){var record=P2_Read();P2_Render(record.state);});}
 function P2_Change(action,payload){
+  return P2_Projection(function(){return P2_CommitChange(action,payload);});
+}
+function P2_CommitChange(action,payload){
   var lock=LockService.getScriptLock();if(!lock.tryLock(0))throw new Error('BUSY');
   var store=clockPropertyStore(PropertiesService.getScriptProperties()),record,result;
   try{record=store.load();if(!record)throw new Error('Primero ejecuta P2_Setup.');
@@ -2565,8 +2597,12 @@ function P2_Change(action,payload){
     if(action==='activate'){
       if(record.state.execution.pendingRequest)throw new Error('BUSY');
       record.state=P2Machine.create(P2Machine.profile(true));record.epoch++;record.sequence=0;record.receipt=null;result={state:record.state,events:[]};
-    }else if(action==='load'){
-      result=P2Machine.load(record.state,payload.source,payload.origin||0);
+    }else if(action==='load'||action==='restart'){
+      var loaded=record.state.program;
+      if(action==='restart'&&!loaded.starts.length)throw new Error('Carga un programa antes de reiniciar.');
+      var source=action==='restart'?loaded.source:payload.source;
+      var origin=action==='restart'?loaded.origin:payload.origin||0;
+      result=P2Machine.load(record.state,source,origin,true);
       if(result.status==='rejected')throw new Error(JSON.stringify(result.error));
       record.state=result.state;record.epoch++;record.sequence=0;record.receipt=null;
     }else if(action==='type'){
@@ -2581,24 +2617,129 @@ function P2_Change(action,payload){
     }else throw new Error('INVALID_ACTION');
     store.save(record);
   }finally{lock.releaseLock();}
-  P2_AppendEvents(result.events,record.epoch);P2_Render(record.state);return record;
+  P2_AppendEvents(result.events,record.epoch);
+  P2_Render(record.state,action==='load'||action==='restart'||action==='activate'?undefined:result.events);
+  record.flow=P2_FlowFrames(result.events);
+  return record;
 }
-function P2_Dispatch(request){var output=P2_Clock().dispatch(request);P2_AppendEvents(output.events,output.epoch);P2_Render(output.state);return P2_Read();}
-function P2_LoadDemo(id,expectedRevision){var entry=P2Catalog.get(id);var record=P2_Change('load',{source:entry.source,origin:0,expectedRevision:expectedRevision});P2_WriteEditor(entry.source);return record;}
-function P2_LoadEditor(expectedRevision){var sheet=P2_EnsureSheet('Editor');var lines=sheet.getRange(2,1,Math.max(1,sheet.getLastRow()-1),1).getDisplayValues().map(function(r){return r[0];});
-  return P2_Change('load',{source:lines.join('\n'),origin:0,expectedRevision:expectedRevision});}
+function P2_Dispatch(request){
+  return P2_Projection(function(){
+    var output=P2_Clock().dispatch(request);
+    P2_AppendEvents(output.events,output.epoch);
+    P2_Render(output.state,request.action==='reset'?undefined:output.events);
+    return {epoch:output.epoch,sequence:output.sequence,state:output.state,
+      instructionComplete:output.instructionComplete===true,flow:P2_FlowFrames(output.events)};
+  });
+}
+function P2_WithCatalog(action) {
+  var lock=LockService.getScriptLock();
+  if(!lock.tryLock(1000))throw new Error('BUSY');
+  try {
+    var sheet=P2_EnsureSheet('Catalogo P2');
+    if(!sheet.getRange('A1').getValue()){
+      var seeds=P2Catalog.list().map(function(entry){return [entry.id,entry.name,"'"+entry.source];});
+      var rows=[['ID','Programa','Fuente ASM']].concat(seeds);
+      sheet.getRange(1,1,rows.length,3).setValues(rows);
+      sheet.setFrozenRows(1);
+    }
+    var entries=sheet.getRange(2,1,Math.max(1,sheet.getLastRow()-1),3).getValues();
+    return action(sheet,entries);
+  }finally{lock.releaseLock();}
+}
+function P2_CatalogList(){
+  return P2_WithCatalog(function(sheet,entries){
+    return entries.filter(function(row){return row[0]&&row[1];}).map(function(row){
+      return {id:String(row[0]),name:String(row[1]),editable:true};
+    });
+  });
+}
+function P2_GetProgram(id) {
+  return P2_WithCatalog(function(sheet,entries){
+    var row=entries.find(function(entry){return entry[0]===id;});
+    if(!row)throw new Error('Programa no encontrado.');
+    return String(row[2]);
+  });
+}
+function P2_ReadEditor(){
+  var sheet=P2_EnsureSheet('Editor');
+  return sheet.getRange(2,1,Math.max(1,sheet.getLastRow()-1),1).getDisplayValues().map(function(row){return row[0];}).join('\n');
+}
+function P2_CheckSource(source){
+  var result=AsmParser.assemble(source,0);
+  if(!result.ok)return {ok:false,message:result.errors.map(function(error){return 'Línea '+error.line+': '+error.message;}).join('\n')};
+  if(!result.instructions.length)return {ok:false,message:'El programa está vacío.'};
+  return {ok:true,message:'Fuente válida: '+result.bytes.length+' bytes.'};
+}
+function P2_VerifyEditor(source){return P2_CheckSource(source===undefined?P2_ReadEditor():source);}
+function P2_SaveEditor(name,editingId,source){
+  name=typeof name==='string'?name.trim():'';
+  if(!name||name.length>70||/[\r\n]/.test(name))throw new Error('Escribe un nombre de hasta 70 caracteres.');
+  return P2_WithCatalog(function(sheet,entries){
+    source=source===undefined?P2_ReadEditor():source;
+    var result=P2_CheckSource(source);
+    if(!result.ok)throw new Error(result.message);
+    var id=editingId||'user:'+name.toLowerCase();
+    var index=entries.findIndex(function(row){return row[0]===(editingId||id);});
+    if(editingId&&index<0)throw new Error('Selecciona un programa existente para editar.');
+    if(editingId!==undefined&&entries.some(function(row,i){
+      return (!editingId||i!==index)&&(row[0]===id||String(row[1]).toLowerCase()===name.toLowerCase());
+    }))
+      throw new Error('Ya existe un programa con ese nombre.');
+    var row=index<0?sheet.getLastRow()+1:index+2;
+    P2_EnsureGrid(sheet,row,3);
+    sheet.getRange(row,1,1,3).setValues([[id,"'"+name,"'"+source]]);
+    return id;
+  });
+}
+function P2_DeleteProgram(id){
+  if(typeof id!=='string'||!id)throw new Error('Selecciona un programa para eliminar.');
+  return P2_WithCatalog(function(sheet,entries){
+    var index=entries.findIndex(function(row){return row[0]===id;});
+    if(index<0)throw new Error('Programa no encontrado.');
+    sheet.getRange(index+2,1,1,3).clearContent();
+    return true;
+  });
+}
+function P2_SelectProgram(id){P2_WriteEditor(P2_GetProgram(id));}
+function P2_LoadDemo(id,expectedRevision){
+  return P2_LoadEditor(expectedRevision,P2_GetProgram(id));
+}
+function P2_LoadEditor(expectedRevision,source){
+  return P2_Projection(function(){
+    var record=P2_CommitChange('load',{source:source===undefined?P2_ReadEditor():source,origin:0,expectedRevision:expectedRevision});
+    if(source!==undefined)P2_WriteEditor(record.state.program.source);
+    return record;
+  });
+}
 function P2_WriteEditor(source){var sheet=P2_EnsureSheet('Editor');sheet.getRange('A1').setValue('Ensamblador: una línea por celda; carga desde el panel');
-  sheet.getRange(2,1,Math.max(1,sheet.getLastRow()-1),1).clearContent();var rows=source.split('\n').map(function(line){return ["'"+line];});
+  var rows=source.split('\n').map(function(line){return ["'"+line];});
+  P2_EnsureGrid(sheet,rows.length+1,1);
+  sheet.getRange(2,1,Math.max(1,sheet.getLastRow()-1),1).clearContent();
   sheet.getRange(2,1,rows.length,1).setNumberFormat('@').setValues(rows);sheet.setColumnWidth(1,650);}
-function P2_Render(state){
+function P2_Render(state,events){
   var cpu=P2_EnsureSheet('CPU'),c=state.cpu;
   var registers=[['Registro','Decimal','Hexadecimal']];['AX','BX','CX','DX'].forEach(function(k){registers.push([k,c.registers[k],c.registers[k].toString(16).toUpperCase().padStart(2,'0')]);});
   [['PC',c.pc],['MAR',c.mar],['MDR',c.mdr]].forEach(function(x){registers.push([x[0],x[1],x[1].toString(16).toUpperCase().padStart(x[0]==='MDR'?2:3,'0')]);});
-  cpu.getRange('A1').setValue('Los Anunakis · Computadora de 8 bits');cpu.getRange('A2:D2').setValues([['Estado',state.execution.mode,'Perfil',state.profile.status]]);
+  var waiting=state.execution.pendingRequest&&state.execution.pendingRequest.stage==='io'&&state.execution.pendingRequest.consume&&state.io.keyboard.count===0;
+cpu.getRange('E2:F3').setValues([['Estado confirmado',c&&state.execution.mode==='halted'?'FINALIZADO':state.execution.mode==='error'?'ERROR':waiting?'ESPERANDO TECLADO':state.execution.mode==='running'?'EN EJECUCIÓN (último lote)':'EN PAUSA'],['Actualizado (UTC)',new Date().toISOString()]]);
+cpu.getRange('A1').setValue('Los Anunakis · Computadora de 8 bits');cpu.getRange('A2:D2').setValues([['Estado',state.execution.mode,'Perfil',state.profile.status]]);
+  cpu.getRange('C5:C11').setNumberFormat('@');
   cpu.getRange(4,1,registers.length,3).setValues(registers);cpu.getRange('E4:F9').setValues([['Indicador','Valor'],['ZF',c.flags.ZF?1:0],['CF',c.flags.CF?1:0],['SF',c.flags.SF?1:0],['Ciclo',state.clock.cycle],['Micro paso',state.clock.microStep]]);
   cpu.getRange('A14:B16').setValues([['Fase',state.clock.phase],['IR (bytes)',c.ir.bytes.map(function(b){return b.toString(16).padStart(2,'0');}).join(' ')],['Instrucción',c.ir.decoded?c.ir.decoded.mnemonic:'']]);
   var busRows=[['Segmento','Nivel','Valor','Emisor','Receptores']];Object.keys(state.buses).forEach(function(k){var b=state.buses[k];busRows.push([k,b.level,b.value===null?'High-Z':b.value,b.drivers.join(', '),b.receivers.join(', ')]);});
   cpu.getRange(19,1,busRows.length,5).setValues(busRows);cpu.setColumnWidth(1,230);cpu.setColumnWidths(2,5,130);
+  cpu.getRange(20,1,busRows.length-1,5).setBackgrounds(busRows.slice(1).map(function(row){
+    return Array(5).fill(row[1]==='Z'?'#F2F2F2':'#D9EAD3');
+  }));
+  P2_RenderCpuFlow(cpu,state,events);
+  // Unchanged memory and peripheral views already describe the confirmed state.
+  var changed={}, locationChanged=false;
+  (events||[]).forEach(function(event){event.changes.forEach(function(change){
+    changed[change.path.split('.')[0]]=true;
+    if(/^execution\.lastRamWrite(\.|$)|^mmu\.pages\.\d+\.(pfn|present)$/.test(change.path))locationChanged=true;
+  });});
+  var full=!events;
+  if(full||changed.mmu||changed.execution){
   var mmu=P2_EnsureSheet('MMU_P2_011'),rows=mmuPageTableRows(state.mmu.pages).rows;
   mmu.getRange('A1').setValue('Tabla de páginas · estado activo');mmu.getRange('A2:D2').setValues([['Marcos reemplazables',7,'FIFO',state.mmu.fifo.join(' → ')]]);
   var fault=state.mmu.fault;mmu.getRange('A3:F3').setValues([fault?['PAGE FAULT',fault.vpn,'PFN',fault.victimPfn,fault.stage,fault.transferredBytes+'/32']:['Sin Page Fault','','','','','']]);
@@ -2611,23 +2752,36 @@ function P2_Render(state){
     ['Selección',fault&&pending?(pending.victim===null?'Marco libre':'Víctima FIFO'):'—']
   ]);
   mmu.getRange('A6:F21').setBackgrounds(state.mmu.pages.map(function(p){var color=p.pinned?'#FFF2CC':fault&&fault.vpn===p.vpn?'#F4CCCC':p.present?'#E2F0D9':'#F2F2F2';return Array(6).fill(color);}));
-  var ram=P2_EnsureSheet('RAM'),grid=[['PA'].concat(Array.from({length:16},function(_,i){return i.toString(16).toUpperCase();}))];
-  for(var row=0;row<16;row++)grid.push([(row*16).toString(16).toUpperCase().padStart(2,'0')].concat(state.ram.bytes.slice(row*16,row*16+16).map(function(b){return b.toString(16).toUpperCase().padStart(2,'0');})));
-  ram.getRange(1,1,17,17).setNumberFormat('@').setValues(grid);ram.setColumnWidths(1,17,44);
-  var decimal=[['PA decimal'].concat(Array.from({length:16},function(_,i){return '+'+i;}))];
-  for(var r=0;r<16;r++)decimal.push([r*16].concat(state.ram.bytes.slice(r*16,r*16+16)));
-  ram.getRange(21,1,17,17).setValues(decimal);
-  ram.getRange('A19').setValue('E0–E7 teclado · E8–EF LCD · F0–FF reservado');
+  mmu.getRange('A5:F5').setFontWeight('bold').setBackground('#243746').setFontColor('#FFFFFF');
+  }
+  if(full||changed.ram||locationChanged)P2_RenderRam(state,full||changed.ram,full||locationChanged);
+  if(full||changed.swap){
   var swap=P2_EnsureSheet('Swap'),swapRows=[['VPN'].concat(Array.from({length:32},function(_,i){return i;}))];
   P2_EnsureGrid(swap,17,33);
   state.swap.pages.forEach(function(page,vpn){swapRows.push([vpn].concat(page));});swap.getRange(1,1,17,33).setValues(swapRows);swap.setColumnWidths(1,33,38);
+  }
+  if(full||changed.caches||changed.metrics){
   var cache=P2_EnsureSheet('Caches'),rates=cacheMetricsRates(state.metrics),stats=[['Nivel','Hits','Misses','Hit rate']];
   ['l1i','l1d','l2'].forEach(function(k){stats.push([k.toUpperCase(),rates[k].hits,rates[k].misses,rates[k].hitRate]);});cache.getRange('A1:D4').setValues(stats);cache.getRange('D2:D4').setNumberFormat('0.00%');
   var lines=[['Línea','Válida','Tag','Dirty','B0','B1','B2','B3','B4','B5','B6','B7']];
   [['L1I',state.caches.l1i],['L1D',state.caches.l1d]].concat(state.caches.l2.lines.map(function(l,i){return ['L2-'+i,l];})).forEach(function(x){lines.push([x[0],x[1].valid?1:0,x[1].tag===null?'':x[1].tag,x[1].dirty?1:0].concat(x[1].bytes));});
   cache.getRange(6,1,7,12).setValues(lines);cache.getRange('A14:D14').setValues([['FIFO L2',state.caches.l2.fifo.join(' → '),'Page Faults',state.metrics.pageFaults]]);
-  lcdRenderSnapshot(state);P2_EnsureSheet('LCD_P2_023').getRange('A2').setValue('Video RAM · estado activo del simulador');
-  var k=KeyboardQueue.view(state),kbd=P2_EnsureSheet('Teclado');kbd.getRange('A1:B5').setValues([['Cola de teclado',"'"+k.text],['Cantidad',k.count],['Head',k.head],['Tail',k.tail],['Capacidad',8]]);
+  var event=(events||[]).slice().reverse().find(function(item){return item.lookup;})||state.lastEvent,lookup=event&&event.lookup;
+  var lookupLevel=lookup?lookup.level.toUpperCase():'';
+  var tag=lookup&&Number.isInteger(event.pa)?Math.floor(event.pa/8):null;
+  var cacheLabel=lookup?lookupLevel+' '+lookup.outcome.toUpperCase():'—';
+  cache.getRange('A16:F16').setValues([['Búsqueda del paso',cacheLabel,'Tag',tag===null?'—':tag,'Fase',event?event.kind:'—']]);
+  cache.getRange('B16').setBackground(lookup?lookup.outcome==='hit'?'#D9EAD3':'#FCE8B2':'#F2F2F2');
+  cache.getRange(7,1,lines.length-1,12).setBackgrounds(lines.slice(1).map(function(row){
+    var levelMatches=row[0]===lookupLevel||(lookupLevel==='L2'&&row[0].indexOf('L2-')===0);
+    return Array(12).fill(lookup&&lookup.outcome==='hit'&&tag!==null&&levelMatches&&row[1]&&row[2]===tag?'#D9EAD3':'#FFFFFF');
+  }));
+  cache.getRange('A1:D1').setFontWeight('bold').setBackground('#243746').setFontColor('#FFFFFF');
+  }
+  if(full||changed.io){
+    lcdRenderSnapshot(state);P2_EnsureSheet('LCD_P2_023').getRange('A2').setValue('Video RAM · estado activo del simulador');
+    var k=KeyboardQueue.view(state),kbd=P2_EnsureSheet('Teclado');kbd.getRange('A1:B5').setValues([['Cola de teclado',"'"+k.text],['Cantidad',k.count],['Head',k.head],['Tail',k.tail],['Capacidad',8]]);
+  }
   var control=P2_EnsureSheet('Señales'),sigrows=[['Bit','Señal','Activa','Estado']];P2Machine.signals.forEach(function(k,i){sigrows.push([i,k,state.cpu.control.signals[k]?1:0,k.indexOf('En_')===0?(state.cpu.control.signals[k]?'Conduce':'High-Z'):'']);});
   control.getRange(1,1,sigrows.length,4).setValues(sigrows);
   var word=state.cpu.control.word;
@@ -2636,21 +2790,111 @@ function P2_Render(state){
   control.getRange(2,3,P2Machine.signals.length,1).setBackgrounds(sigrows.slice(1).map(function(row){
     return [row[2]?'#D9EAD3':'#F2F2F2'];
   }));
-  [cpu,mmu,cache,control].forEach(function(sh){sh.getRange(sh===mmu?'A5:F5':sh===cpu?'A4:C4':sh===cache?'A1:D1':'A1:D1').setFontWeight('bold').setBackground('#243746').setFontColor('#FFFFFF');});
+  cpu.getRange('A4:C4').setFontWeight('bold').setBackground('#243746').setFontColor('#FFFFFF');
+  control.getRange('A1:D1').setFontWeight('bold').setBackground('#243746').setFontColor('#FFFFFF');
+}
+function P2_RenderRam(state,writeBytes,markLocation){
+  var ram=P2_EnsureSheet('RAM');
+  var write=state.execution.lastRamWrite;
+  var page=write&&state.mmu.pages[Math.floor(write.va/32)];
+  var pa=page&&page.present?page.pfn*32+write.va%32:null;
+  var cell=pa===null?'':String.fromCharCode(66+pa%16)+(2+Math.floor(pa/16));
+  if(writeBytes){
+    var grid=[['PA'].concat(Array.from({length:16},function(_,i){return i.toString(16).toUpperCase();}))];
+    var decimal=[['PA decimal'].concat(Array.from({length:16},function(_,i){return '+'+i;}))];
+    for(var row=0;row<16;row++){
+      var start=row*16, bytes=state.ram.bytes.slice(start,start+16);
+      grid.push([start.toString(16).toUpperCase().padStart(2,'0')].concat(bytes.map(function(b){return b.toString(16).toUpperCase().padStart(2,'0');})));
+      decimal.push([start].concat(bytes));
+    }
+    ram.getRange(1,1,17,17).setNumberFormat('@').setValues(grid);
+    ram.getRange(21,1,17,17).setValues(decimal);
+    ram.setColumnWidths(1,17,44);
+    ram.getRange('A19').setValue('E0–E7 teclado · E8–EF LCD · F0–FF reservado');
+  }
+  ram.getRange('A18:G18').setValues([write?['Último STORE','VA '+write.va,
+    pa===null?'En Swap':'PA 0x'+pa.toString(16).toUpperCase().padStart(2,'0'),
+    cell,'Valor escrito',write.value,'0x'+write.value.toString(16).toUpperCase().padStart(2,'0')]:
+    ['Sin STORE en esta ejecución','','','','','','']]);
+  if(markLocation)ram.getRange(2,2,16,16).setBackgrounds(Array.from({length:16},function(_,row){
+    return Array.from({length:16},function(_,column){return row*16+column===pa?'#BBF7D0':'#FFFFFF';});
+  }));
 }
 function P2_AppendEvents(events,epoch){if(!events.length)return;var sheet=P2_EnsureSheet('Traza');
+  P2_EnsureGrid(sheet,1,15);
   if(!sheet.getRange('A1').getValue())sheet.getRange('A1:M1').setValues([['Época','Evento','Revisión','Ciclo','Fase','VA','PA','Bytes','Emisores','Receptores','Señales','Micro-palabra','Cambios JSON']]);
+  sheet.getRange('N1:O1').setValues([['Caché','Resultado']]);
   var last=sheet.getLastRow()>1?sheet.getRange(sheet.getLastRow(),1,1,2).getValues()[0]:[0,0];
   var fresh=events.filter(function(e){return last[0]!==epoch||e.id>last[1];});if(!fresh.length)return;
   var rows=fresh.map(function(e){return [epoch,e.id,e.revisionAfter,e.cycle,e.kind,e.va===null?'':e.va,e.pa===null?'':e.pa,e.bytes.join(' '),
     e.segments.filter(function(b){return b.driver;}).map(function(b){return b.name+':'+b.driver;}).join(' | '),
     e.segments.filter(function(b){return b.receivers.length;}).map(function(b){return b.name+':'+b.receivers.join(',');}).join(' | '),
-    Object.keys(e.signals).filter(function(k){return e.signals[k];}).join(' '),e.controlWord===null?'':e.controlWord,JSON.stringify(e.changes)];});
+    Object.keys(e.signals).filter(function(k){return e.signals[k];}).join(' '),e.controlWord===null?'':e.controlWord,JSON.stringify(e.changes),
+    e.lookup?e.lookup.level.toUpperCase():'',e.lookup?e.lookup.outcome:''];});
   var start=sheet.getLastRow()+1;
-  P2_EnsureGrid(sheet,start+rows.length-1,13);
-  sheet.getRange(start,1,rows.length,13).setValues(rows);sheet.setFrozenRows(1);
+  P2_EnsureGrid(sheet,start+rows.length-1,15);
+  sheet.getRange(start,1,rows.length,15).setValues(rows);sheet.setFrozenRows(1);
 }
 function P2_OpenControls(){SpreadsheetApp.getUi().showSidebar(HtmlService.createHtmlOutput(P2_Sidebar()).setTitle('Simulador · controles'));}
-function P2_Sidebar(){return '<!doctype html><html><head><base target="_top"><style>body{font:14px Arial;padding:12px;color:#243746}button,select,input{padding:9px;margin:4px 0;width:100%;box-sizing:border-box}button{cursor:pointer}pre{white-space:pre-wrap;font-size:12px}.row{display:flex;gap:6px}.row button{width:50%}#lcd{font:24px monospace;letter-spacing:3px;background:#d9ead3;padding:12px;white-space:pre}#error{color:#a31515}</style></head><body><h3>Los Anunakis · CPU de 8 bits</h3><div id="status">Conectando…</div><pre id="lcd">        </pre><button onclick="change(\'activate\',{})">Activar configuración del equipo</button><select id="demo"><option value="arithmetic">Aritmética 7 × 5</option><option value="echo">Eco de ocho caracteres</option><option value="scattered">Fallos de página y caché</option></select><button onclick="loadDemo()">Cargar demo</button><button onclick="loadEditor()">Cargar código de la hoja Editor</button><div class="row"><button onclick="dispatch(\'step\')">STEP</button><button onclick="startRun()">RUN</button></div><div class="row"><button onclick="pause()">PAUSA</button><button onclick="reset()">RESET</button></div><input id="kbd" maxlength="8" placeholder="Teclado: hasta 8 caracteres"><button onclick="typeText()">Enviar al teclado</button><hr><label>Página a inspeccionar</label><input id="vpn" type="number" min="0" max="15" value="0"><button onclick="editReference()">Alternar Reference (en pausa)</button><hr><label for="pa">Editar byte de RAM en pausa</label><input id="pa" type="number" min="0" max="223" placeholder="Dirección física decimal"><input id="byte" type="number" min="0" max="255" placeholder="Byte decimal"><button onclick="editRam()">Aplicar byte</button><pre id="details"></pre><p id="error"></p><script>let record=null,busy=false,running=false,pendingAction=null;function error(e){busy=false;running=false;document.getElementById("error").textContent=e.message||String(e);google.script.run.withSuccessHandler(r=>{show(r);document.getElementById("error").textContent=e.message||String(e);}).P2_Read();}function show(r){record=r;busy=false;if(!r)return;if(pendingAction){let action=pendingAction;pendingAction=null;dispatch(action);return;}let s=r.state;document.getElementById("error").textContent="";document.getElementById("status").textContent=s.execution.mode+" · "+s.profile.status+" · ciclo "+s.clock.cycle;document.getElementById("lcd").textContent=s.ram.bytes.slice(s.io.lcd.basePa,s.io.lcd.basePa+8).map(b=>b>=32&&b<=126?String.fromCharCode(b):" ").join("");document.getElementById("details").textContent=JSON.stringify(s.cpu.registers)+"\\n"+s.clock.phase+"\\nFIFO: "+s.mmu.fifo.join(",")+(s.mmu.fault?"\\nPAGE FAULT: "+JSON.stringify(s.mmu.fault):"");if(running&&s.execution.mode!=="halted"){if(s.execution.pendingRequest&&s.execution.pendingRequest.stage==="io"&&s.execution.pendingRequest.consume&&s.io.keyboard.count===0){running=false;return;}setTimeout(()=>dispatch("run"),150);}else running=false;}function dispatch(action){if(busy||!record)return;busy=true;google.script.run.withSuccessHandler(show).withFailureHandler(error).P2_Dispatch({action:action,epoch:record.epoch,sequence:record.sequence+1,expectedRevision:record.state.revision,limit:8});}function startRun(){running=true;dispatch("run");}function pause(){running=false;if(busy){pendingAction="pause";return;}dispatch("pause");}function reset(){running=false;if(busy){pendingAction="reset";return;}dispatch("reset");}function change(action,payload){if(busy||!record)return;running=false;busy=true;payload.expectedRevision=record.state.revision;google.script.run.withSuccessHandler(show).withFailureHandler(error).P2_Change(action,payload);}function loadDemo(){if(busy||!record)return;running=false;busy=true;google.script.run.withSuccessHandler(show).withFailureHandler(error).P2_LoadDemo(document.getElementById("demo").value,record.state.revision);}function loadEditor(){if(busy||!record)return;running=false;busy=true;google.script.run.withSuccessHandler(show).withFailureHandler(error).P2_LoadEditor(record.state.revision);}function typeText(){change("type",{text:document.getElementById("kbd").value});}function editRam(){let pa=document.getElementById("pa").valueAsNumber,value=document.getElementById("byte").valueAsNumber;if(!Number.isInteger(pa)||!Number.isInteger(value)){document.getElementById("error").textContent="Escribe una dirección y un byte enteros.";return;}change("editRam",{pa:pa,value:value});}function editReference(){if(!record)return;let vpn=Number(document.getElementById("vpn").value);if(!Number.isInteger(vpn)||vpn<0||vpn>15)return;change("editPage",{vpn:vpn,referenced:!record.state.mmu.pages[vpn].referenced});}google.script.run.withSuccessHandler(show).withFailureHandler(error).P2_Read();</script></body></html>';}
+function P2_OpenCpu(){
+  var ss=SpreadsheetApp.getActiveSpreadsheet();
+  ss.setActiveSheet(P2_EnsureSheet('CPU'));
+  var html=HtmlService.createHtmlOutput(P2_Sidebar(true)).setWidth(1160).setHeight(780);
+  SpreadsheetApp.getUi().showModelessDialog(html,'Los Anunakis · CPU visual');
+}
+function P2_FlowFrames(events){
+  return (events||[]).filter(function(event){return event.kind!=='execution-control';}).map(function(event){
+    return {cycle:event.cycle,kind:event.kind,va:event.va,pa:event.pa,lookup:event.lookup||null,
+      controlWord:event.controlWord,bytes:event.bytes,
+      values:event.changes.filter(function(change){
+        return /^cpu\.(registers\.[A-Z]+|pc|mar|mdr|alu\.(a|b|result|operation))$/.test(change.path);
+      }),
+      instruction:event.kind==='cpu-fetch-decode'?(event.changes.find(function(change){
+        return change.path==='cpu.ir.decoded';
+      })||{}).after||null:null,
+      signals:Object.keys(event.signals).filter(function(name){return event.signals[name];}),
+      segments:event.segments.filter(function(bus){return bus.driver;})};
+  });
+}
+function P2_RenderCpuFlow(cpu,state,events){
+  var frames=P2_FlowFrames(events&&events.length?events:state.lastEvent?[state.lastEvent]:[]);
+  var activity={};
+  frames.forEach(function(frame){
+    frame.segments.forEach(function(bus){
+      activity[bus.driver]=(activity[bus.driver]||0)|1;
+      bus.receivers.forEach(function(name){activity[name]=(activity[name]||0)|2;});
+    });
+  });
+  var latest=frames.slice().reverse().find(function(frame){
+    return frame.segments.some(function(bus){return bus.driver!=='UC';});
+  })||frames[frames.length-1];
+  var names=[['PC','MAR','MDR','IR','ALU','UC'],['AX','BX','CX','DX','L1I','L1D'],
+    ['MMU','L2','RAM','SWAP','KBD','LCD']];
+  var rows=[['FLUJO · CPU','DORADO: EMITE','CIAN: RECIBE','VERDE: AMBOS','CICLO',state.clock.cycle]];
+  var colors=[['#172836','#72501a','#145a74','#126451','#172836','#172836']];
+  names.forEach(function(group){
+    rows.push(group);
+    colors.push(group.map(function(name){return ['#263c4b','#72501a','#145a74','#126451'][activity[name]||0];}));
+  });
+  rows.push(['SEGMENTO','EMISOR','VALOR (HEX)','RECEPTOR','ESTADO','CICLO']);
+  colors.push(Array(6).fill('#172836'));
+  var active=latest?latest.segments:[];
+  var segments=[['internalAddress','Dir. virtual'],['internalData','Datos CPU'],['externalAddress','Dir. física'],
+    ['externalData','Datos externos'],['internalControl','Control CPU'],['externalControl','Control externo']];
+  segments.forEach(function(pair){
+    var bus=active.find(function(item){return item.name===pair[0];});
+    rows.push([pair[1],bus?bus.driver:'—',bus?'0x'+bus.value.toString(16).toUpperCase():'—',
+      bus?bus.receivers.join(', ')||'—':'—',bus?'ACTIVO':'HIGH-Z',latest?latest.cycle:'—']);
+    colors.push(Array(6).fill(bus?'#235063':'#263c4b'));
+  });
+  rows.push(['Señales',latest?latest.signals.filter(function(name){return /^En_|^Ld_/.test(name);}).join(' '):'—',
+    'Micropasos del lote',frames.length,'LCD',"'"+state.ram.bytes.slice(state.io.lcd.basePa,state.io.lcd.basePa+8)
+      .map(function(byte){return byte>=32&&byte<=126?String.fromCharCode(byte):'·';}).join('')]);
+  colors.push(Array(6).fill('#172836'));
+  P2_EnsureGrid(cpu,15,13);
+  cpu.getRange(4,8,rows.length,6).setValues(rows).setBackgrounds(colors)
+    .setFontColor('#FFFFFF').setFontWeight('bold');
+}
 
+function P2_Sidebar(){return "<!doctype html>\n<html lang=\"es\">\n<head>\n<base target=\"_top\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<style>\n:root{color-scheme:dark;--bg:#101a24;--panel:#182837;--line:#3a5366;--text:#eef6fb;--dim:#acc2d0;--gold:#ffcd74;--cyan:#64e7fa;--green:#7deec8}\n*{box-sizing:border-box}\nbody{margin:0;padding:14px;background:var(--bg);color:var(--text);font:14px/1.4 system-ui,sans-serif}\nbutton,input,select{font:inherit;color:inherit;background:#21374a;border:1px solid var(--line);border-radius:6px;padding:7px 9px;min-width:0}\nbutton{cursor:pointer}button:hover:not(:disabled){border-color:var(--cyan)}button:disabled{opacity:.45;cursor:default}\nbutton:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--cyan)}\nh1{font-size:22px;margin:0 0 8px}h2{font-size:15px;margin:0 0 10px}\nheader{display:flex;align-items:start;justify-content:space-between;gap:10px;flex-wrap:wrap}\n#status{font-weight:750;background:#263b4c;padding:6px 12px;border-radius:6px;white-space:nowrap}\n#status[data-kind=working]{color:var(--gold)}#status[data-kind=done]{color:var(--green)}#status[data-kind=error],#error{color:#ffb2ad}\n#health,#feedback,.subtle{color:var(--dim);margin:3px 0 9px}\n#error{white-space:pre-wrap;margin:0 0 6px}\n.layout{display:grid;gap:12px}.card{min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:11px}\n.actions,.fields,.legend{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:8px}\n.fields input,.fields select{flex:1 1 105px;width:100%}\n.primary{background:#144f60;border-color:#407e8e;font-weight:700}\n#board{position:relative;isolation:isolate;display:grid;gap:8px;overflow:hidden;padding:10px;border:1px solid #365064;border-radius:8px;background-color:#111f2a;background-image:radial-gradient(#2a4254 1px,transparent 1px);background-size:12px 12px}\n.nodes{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}\n.node{position:relative;z-index:2;text-align:center;padding:5px 2px;min-height:40px;border:1px solid #50677a;background:#243949;border-radius:5px;font-size:11px;font-weight:750}\n.node small{display:block;color:var(--dim);font:10px ui-monospace,monospace}\n.node.tx{border-color:var(--gold);box-shadow:0 0 10px #ffcd7455;color:var(--gold)}\n.node.rx{border-color:var(--cyan);box-shadow:0 0 10px #64e7fa55;color:var(--cyan)}\n.node.tx.rx{border-color:var(--green);color:var(--green)}\n.rail{position:relative;z-index:1;padding:2px 6px;border-left:4px solid var(--rail);background:#172b3a;font:11px ui-monospace,monospace;color:var(--dim)}\n.rail.active{background:#1f3d50;color:var(--text)}\n.legend{margin-top:8px;font-size:11px;color:var(--dim)}.legend span{border-bottom:2px solid;padding:2px 0}\n.phases{display:grid;grid-template-columns:repeat(4,1fr);gap:3px;margin:8px 0}\n.phases button{padding:6px 2px;text-align:center;border-radius:4px;background:#263b4c;font-size:12px}\n.phases .active{background:#285a6e;color:#fff;font-weight:750}\n#frame{min-height:24px;font-weight:700}#paths,#details{font:11px/1.55 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--dim)}\n#lcd{margin:6px 0;background:#101e25;border:1px solid #365b58;color:var(--green);font:18px ui-monospace,monospace;letter-spacing:4px;padding:7px;border-radius:5px}\ntextarea{width:100%;min-height:145px;resize:vertical;background:#111f2a;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:8px;margin-bottom:6px;font:13px/1.45 ui-monospace,monospace}\n#wordBits{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:3px;margin-top:6px}\n.bit{display:grid;justify-items:center;border:1px solid var(--line);background:#162532;color:var(--dim);border-radius:4px;padding:3px 0;font:11px ui-monospace,monospace}\n.bit.on{background:#554121;color:#fff1cf;border-color:var(--gold);box-shadow:0 0 7px #ffcd7455}\n.bit b{font-size:14px}.bit small{font-size:8px;max-width:100%;overflow:hidden;text-overflow:ellipsis}\n.instruction{font:700 17px/1.45 ui-monospace,monospace;margin:10px 0 2px;color:var(--text)}\n#instructionResult{min-height:22px}\n.loaded-source{margin-top:14px}\n#programListing{list-style:none;margin:8px 0 0;padding:4px;max-height:180px;overflow:auto;background:#101e29;border:1px solid var(--line);border-radius:6px;font:12px/1.5 ui-monospace,monospace}\n#programListing li{display:grid;grid-template-columns:3ch 6ch minmax(0,1fr);gap:8px;padding:3px 6px;border-left:3px solid transparent}\n#programListing span{color:var(--dim)}#programListing code{white-space:pre-wrap;overflow-wrap:anywhere}\n#programListing .current{border-color:var(--cyan);background:#153d4d}#programListing .last{border-color:var(--gold)}\n.transfer{display:grid;grid-template-columns:minmax(0,1fr) minmax(95px,1.15fr) minmax(0,1fr);align-items:center;gap:8px;margin:8px 0 12px}\n.terminal{display:grid;justify-items:center;min-width:0;padding:10px 4px;border:1px solid currentColor;border-radius:7px}\n.terminal small,.wire small{font-size:11px;color:var(--dim)}.terminal b{overflow-wrap:anywhere}.terminal.sender{color:var(--gold)}.terminal.receiver{color:var(--cyan)}\n.wire{position:relative;display:grid;justify-items:center;gap:2px;min-width:0;color:var(--cyan);text-align:center}\n.wire b{padding:2px 6px;border:1px solid #4e7886;border-radius:4px;background:#203744;font:700 12px ui-monospace,monospace}\n.wire i{position:relative;display:block;width:100%;height:3px;background:currentColor;margin:4px 0}\n.wire i:after{content:'';position:absolute;right:0;top:-4px;border-left:9px solid currentColor;border-top:5px solid transparent;border-bottom:5px solid transparent}\n.wire i:before{content:'';position:absolute;top:-2px;width:7px;height:7px;border-radius:50%;background:white;box-shadow:0 0 9px currentColor;animation:byte-travel .38s ease-out both}\n.flow-navigation{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:6px;margin:8px 0}\n.flow-navigation select{width:100%;text-overflow:ellipsis}\n@keyframes byte-travel{from{left:0}to{left:calc(100% - 9px)}}@media(prefers-reduced-motion:reduce){.wire i:before{animation:none;left:calc(100% - 9px)}}\n@media(max-width:500px){#wordBits{grid-template-columns:repeat(5,minmax(0,1fr))}}\nsummary{cursor:pointer;color:var(--dim);margin:5px 0}.details-group{margin-top:10px}\n@media(min-width:835px){.layout{grid-template-columns:minmax(0,1fr) 310px;align-items:start}.nodes{gap:12px}.node{font-size:14px;padding:8px}.node small{font-size:11px}.rail{padding:4px 8px}#board{padding:14px;gap:10px}}\n@media(max-width:400px){body{padding:8px}.node{font-size:9px}.node small{font-size:8px}.nodes{gap:3px}}\n</style>\n</head>\n<body>\n<header><h1>Los Anunakis · CPU de 8 bits</h1><div id=\"status\" role=\"status\" aria-live=\"polite\">CONECTANDO</div></header>\n<p id=\"health\"></p><p id=\"error\" role=\"alert\"></p>\n<div class=\"layout\">\n<main class=\"card\">\n  <div class=\"actions\">\n    <button class=\"primary\" id=\"nextInstruction\" onclick=\"startInstruction()\">Siguiente instrucción</button>\n    <button id=\"runToggle\" onclick=\"toggleRun()\">Continuo</button>\n    <button id=\"restartProgram\" onclick=\"reset()\">Reiniciar</button>\n  </div>\n  <p id=\"instructionStatus\" class=\"instruction\" aria-live=\"polite\">Carga un programa para comenzar</p>\n  <p id=\"instructionResult\" class=\"subtle\"></p>\n  <p id=\"ramWrite\" class=\"subtle\" aria-live=\"polite\">RAM · sin escrituras en esta ejecución</p>\n  <div class=\"phases\" aria-label=\"Fases de esta instrucción\"><button data-phase=\"fetch\" onclick=\"inspectPhase('fetch')\">Buscar</button><button data-phase=\"decode\" onclick=\"inspectPhase('decode')\">Decodificar</button><button data-phase=\"execute\" onclick=\"inspectPhase('execute')\">Ejecutar</button><button data-phase=\"store\" onclick=\"inspectPhase('store')\">Guardar</button></div>\n  <div class=\"flow-navigation\" aria-label=\"Recorrido de la instrucción\">\n    <button id=\"flowPrev\" aria-label=\"Evento anterior\" onclick=\"browseFlow(-1)\" disabled>‹</button>\n    <select id=\"flowEvents\" aria-label=\"Eventos de la instrucción\" onchange=\"selectFlow(this.value)\" disabled><option>Eventos de la instrucción</option></select>\n    <button id=\"flowNext\" aria-label=\"Evento siguiente\" onclick=\"browseFlow(1)\" disabled>›</button>\n  </div>\n  <div id=\"transfer\"></div>\n  <div id=\"frame\"></div><div id=\"paths\"></div>\n  <section class=\"loaded-source\" aria-labelledby=\"loadedHeading\">\n    <h2 id=\"loadedHeading\">Código cargado <small class=\"subtle\">· cian: siguiente · dorado: última</small></h2>\n    <ol id=\"programListing\"></ol>\n  </section>\n  <details><summary>Diagrama completo de CPU y buses</summary>\n  <div id=\"board\" aria-label=\"Diagrama de buses y buffers de la CPU\">\n    <div class=\"nodes\" id=\"core\"></div>\n    <div id=\"internalRails\"></div>\n    <div class=\"nodes\" id=\"bridge\"></div>\n    <div id=\"externalRails\"></div>\n    <div class=\"nodes\" id=\"peripherals\"></div>\n  </div>\n  <div class=\"legend\"><span style=\"color:var(--gold)\">Emite</span><span style=\"color:var(--cyan)\">Recibe</span><span style=\"color:var(--green)\">Emite y recibe</span><span>High-Z · sin emisor</span></div>\n  </details>\n  <details><summary>Micropalabra de control · <span id=\"wordValue\">—</span></summary><div id=\"wordBits\"></div></details>\n  <details><summary>Registros, FIFO y detalles</summary><pre id=\"details\"></pre></details>\n</main>\n<aside class=\"card\">\n  <h2>Programas ASM</h2>\n  <div class=\"fields\"><select id=\"demo\" aria-label=\"Programa del catálogo\" onchange=\"catalogSelection()\"></select></div>\n  <div class=\"actions\"><button id=\"loadProgram\" onclick=\"loadDemo()\">Cargar programa</button></div>\n  <h2>Teclado y LCD</h2>\n  <pre id=\"lcd\" aria-label=\"LCD\">        </pre>\n  <form class=\"fields\" onsubmit=\"event.preventDefault();typeText()\"><input id=\"kbd\" aria-label=\"Texto para el teclado\" maxlength=\"8\" placeholder=\"Ej. HOLA1234\"><button id=\"sendKeyboard\" type=\"submit\">Enviar</button></form>\n  <p id=\"keyboardQueue\" class=\"subtle\"></p><p id=\"keyboardNote\" role=\"status\"></p>\n  <details open><summary>Operaciones con dos números</summary>\n    <form onsubmit=\"event.preventDefault();prepareArithmetic()\">\n      <div class=\"fields\"><select id=\"arithmeticOperation\" aria-label=\"Operación\"><option value=\"add\">Suma (+)</option><option value=\"sub\">Resta (−)</option><option value=\"mul\">Multiplicación (×)</option></select></div>\n      <div class=\"fields\"><input id=\"operandA\" aria-label=\"Primer número\" placeholder=\"Primer número\" type=\"number\" min=\"0\" max=\"255\" step=\"1\" required><input id=\"operandB\" aria-label=\"Segundo número\" placeholder=\"Segundo número\" type=\"number\" min=\"0\" max=\"255\" step=\"1\" required></div>\n      <div class=\"actions\"><button id=\"loadArithmetic\" type=\"submit\">Cargar operación</button></div>\n    </form>\n    <p id=\"arithmeticInfo\" class=\"subtle\" role=\"status\">Elige una operación e ingresa dos enteros de 0 a 255.</p>\n  </details>\n  <details id=\"programEditor\"><summary>Editor ASM y catálogo</summary>\n  <div class=\"actions\"><button onclick=\"selectProgram()\">Abrir seleccionado</button><button onclick=\"newProgram()\">Nuevo</button></div>\n  <div class=\"fields\"><input id=\"programName\" aria-label=\"Nombre del programa\" placeholder=\"Nombre del programa\" maxlength=\"70\"></div>\n  <textarea id=\"source\" aria-label=\"Código ensamblador\" spellcheck=\"false\" placeholder=\"MOV AX, 8&#10;HALT\"></textarea>\n  <div class=\"actions\"><button onclick=\"saveEditor(false)\">Guardar nuevo</button><button id=\"updateProgram\" onclick=\"saveEditor(true)\" disabled>Guardar cambios</button><button id=\"deleteProgram\" onclick=\"deleteProgram()\" disabled>Eliminar</button></div>\n  <div id=\"deleteConfirm\" hidden><p>¿Eliminar el programa seleccionado?</p><div class=\"actions\"><button onclick=\"confirmDelete()\">Confirmar eliminación</button><button onclick=\"catalogSelection()\">Cancelar</button></div></div>\n  <div class=\"actions\"><button onclick=\"loadEditor()\">Cargar código</button></div>\n  </details>\n  <p id=\"feedback\" aria-live=\"polite\"></p>\n  <details class=\"details-group\"><summary>Configuración y memoria</summary>\n    <div class=\"fields\"><label for=\"pace\">Pausa entre instrucciones</label><select id=\"pace\"><option value=\"500\">0,5 s</option><option value=\"900\" selected>0,9 s</option><option value=\"1600\">1,6 s</option></select></div>\n    <div class=\"actions\"><button onclick=\"dispatch('step')\">1 micropaso</button></div>\n    <div class=\"actions\"><button onclick=\"change('activate',{})\">Activar configuración del equipo</button><button id=\"recover\" onclick=\"recoverState()\">Recuperar estado</button></div>\n    <div class=\"fields\"><input id=\"vpn\" aria-label=\"Página virtual\" type=\"number\" min=\"0\" max=\"15\" value=\"0\"><button onclick=\"editReference()\">Alternar Reference</button></div>\n    <div class=\"fields\"><input id=\"pa\" aria-label=\"Dirección física\" type=\"number\" min=\"0\" max=\"223\" placeholder=\"Dirección física\"><input id=\"byte\" aria-label=\"Byte decimal\" type=\"number\" min=\"0\" max=\"255\" placeholder=\"Byte decimal\"><button onclick=\"editRam()\">Editar RAM</button></div>\n  </details>\n</aside>\n</div>\n<script>\n<!-- P2_SIGNAL_ORDER -->\nconst flowGroups = {\n  core: ['PC','MAR','IR','AX','BX','CX','DX','ALU','UC'],\n  bridge: ['MDR','MMU','L1I','L1D','L2'],\n  peripherals: ['RAM','SWAP','KBD','LCD']\n};\nconst flowRails = {\n  internalAddress: ['Dirección virtual · 9 bits','#c7a9ff','internalRails'],\n  internalData: ['Datos CPU · 8 bits','#64e7fa','internalRails'],\n  internalControl: ['Control CPU · 40 bits','#ffcd74','internalRails'],\n  externalAddress: ['Dirección física · 8 bits','#c7a9ff','externalRails'],\n  externalData: ['Datos externos · 8 bits','#7deec8','externalRails'],\n  externalControl: ['Control externo · 40 bits','#ffcd74','externalRails']\n};\nconst flowNodes = {};\nconst flowLines = {};\nlet flowEvents=[], visiblePhases=[], flowIndex=-1;\nconst wordBits=document.getElementById('wordBits');\nconst bitCells=flowSignalOrder.map((signal,index)=>{\n  const cell=document.createElement('span'), digit=document.createElement('b'), label=document.createElement('small');\n  cell.className='bit';\n  cell.title='Bit '+index+' · '+signal;\n  label.textContent=signal;\n  digit.textContent='0';\n  cell.append(digit,label);\n  return cell;\n});\nwordBits.append(...bitCells.slice().reverse());\n\nfor(const [group, names] of Object.entries(flowGroups)){\n  for(const name of names){\n    const node=document.createElement('div');\n    node.className='node';\n    node.textContent=name;\n    node.append(document.createElement('small'));\n    document.getElementById(group).append(node);\n    flowNodes[name]=node;\n  }\n}\nfor(const [key,[label,color,container]] of Object.entries(flowRails)){\n  const rail=document.createElement('div');\n  rail.className='rail';\n  rail.style.setProperty('--rail',color);\n  document.getElementById(container).append(rail);\n  flowLines[key]=rail;\n  rail.textContent=label+' · High-Z';\n}\n\nfunction flowHex(value, width){\n  return typeof value==='number'?'0x'+value.toString(16).toUpperCase().padStart(Math.ceil(width/4),'0'):'—';\n}\nfunction flowPhase(kind){\n  if(kind.includes('decode'))return 'decode';\n  if(kind.startsWith('cpu-fetch'))return 'fetch';\n  if(/write|commit-flags|transfer-to-register/.test(kind))return 'store';\n  if(kind==='memory-io')return 'execute';\n  if(kind.startsWith('cpu-'))return 'execute';\n  return null;\n}\nfunction flowDraw(frame){\n  if(!frame){\n    frame={cycle:0,kind:'Sin transferencias confirmadas',segments:[],signals:[]};\n  }\n  const active = Object.fromEntries(frame.segments.map(bus=>[bus.name,bus]));\n  const word=frame.controlWord;\n  document.getElementById('wordValue').textContent=typeof word==='number'?flowHex(word,40):'—';\n  const activeSignals=new Set(frame.signals);\n  bitCells.forEach((cell,index)=>{\n    const enabled=activeSignals.has(flowSignalOrder[index]);\n    cell.classList.toggle('on',enabled);\n    cell.firstElementChild.textContent=typeof word==='number'?(enabled?'1':'0'):'—';\n  });\n  for(const node of Object.values(flowNodes))node.classList.remove('tx','rx');\n  for(const [name,value] of Object.entries(frame.registers||{})){\n    if(flowNodes[name])flowNodes[name].lastElementChild.textContent=flowHex(value,['PC','MAR'].includes(name)?9:8);\n  }\n  for(const [name,rail] of Object.entries(flowLines)){\n    const bus=active[name];\n    rail.classList.toggle('active',!!bus);\n    rail.textContent=flowRails[name][0]+' · '+(bus?flowHex(bus.value,bus.widthBits):'High-Z');\n    if(!bus)continue;\n    flowNodes[bus.driver]?.classList.add('tx');\n    for(const target of bus.receivers)flowNodes[target]?.classList.add('rx');\n  }\n  const phase=frame.cpuPhase;\n  for(const item of document.querySelectorAll('[data-phase]')){\n    item.classList.toggle('active',item.dataset.phase===phase);\n    item.setAttribute('aria-pressed',String(item.dataset.phase===phase));\n  }\n  document.getElementById('frame').textContent='Ciclo '+frame.cycle+' · '+(frame.instruction?frame.instruction.mnemonic:frame.kind)+\n    (frame.lookup?' · '+frame.lookup.level.toUpperCase()+' '+frame.lookup.outcome.toUpperCase():'');\n  const transfers=frame.segments.filter(bus=>bus.driver!=='UC').map(bus=>\n    bus.driver+(bus.receivers.length?' → '+bus.receivers.join(', '):' · conduce')+' · '+flowHex(bus.value,bus.widthBits));\n  document.getElementById('paths').textContent=[\n    transfers.join('     '),\n    [frame.va!=null?'VA '+flowHex(frame.va,9):'',frame.pa!=null?'PA '+flowHex(frame.pa,8):''].filter(Boolean).join(' · '),\n    frame.signals.length?frame.signals.join(' · '):''\n  ].filter(Boolean).join('\\n');\n  const panel=document.getElementById('transfer');\n  panel.replaceChildren();\n  const buses=frame.segments.filter(item=>item.driver!=='UC');\n  if(!buses.length){\n    const note=document.createElement('p');\n    note.className='subtle';\n    note.textContent=frame.instruction?'La unidad de control reconoce '+frame.instruction.mnemonic+'.':\n      frame.kind==='cpu-evaluate-alu'&&frame.alu?'ALU: '+frame.alu.operation+' · A='+frame.alu.a+' · B='+frame.alu.b+' · resultado='+frame.alu.result:\n      'En este evento no se transfiere un dato entre buffers.';\n    panel.append(note);\n    return;\n  }\n  function terminal(label,name,role){\n    const node=document.createElement('div'), caption=document.createElement('small'), title=document.createElement('b');\n    node.className='terminal '+role;\n    caption.textContent=label;title.textContent=name;node.append(caption,title);\n    return node;\n  }\n  for(const bus of buses){\n    const row=document.createElement('div');\n    row.className='transfer';\n    const wire=document.createElement('div'), value=document.createElement('b'), label=document.createElement('small');\n    wire.className='wire';\n    value.textContent=flowHex(bus.value,bus.widthBits)+(bus.widthBits<=9?' · '+bus.value:'');\n    label.textContent=flowRails[bus.name][0];\n    wire.append(value,document.createElement('i'),label);\n    row.append(terminal('Emisor',bus.driver,'sender'),wire,\n      terminal('Receptor',bus.receivers.join(', ')||'Sin captura','receiver'));\n    panel.append(row);\n  }\n}\nfunction inspectPhase(phase){\n  const frame=visiblePhases.find(item=>item.cpuPhase===phase);\n  if(frame)selectFlow(flowEvents.indexOf(frame));\n}\nfunction selectFlow(index){\n  index=Number(index);\n  if(!Number.isInteger(index)||!flowEvents[index])return;\n  flowIndex=index;\n  document.getElementById('flowEvents').value=String(index);\n  document.getElementById('flowPrev').disabled=index===0;\n  document.getElementById('flowNext').disabled=index===flowEvents.length-1;\n  flowDraw(flowEvents[index]);\n}\nfunction browseFlow(direction){selectFlow(flowIndex+direction);}\n\nfunction instructionHighlights(queue){\n  const phases=['fetch','decode','execute','store'];\n  const selected=new Map();\n  for(const frame of queue){\n    const phase=frame.cpuPhase;\n    const transfers=frame.segments.filter(bus=>bus.driver!=='UC'&&bus.receivers.length);\n    let score=transfers.length?2:0;\n    if(phase==='fetch'&&transfers.some(bus=>bus.driver==='PC'&&bus.receivers.includes('MAR')))score=5;\n    if(phase==='decode'&&frame.instruction)score=5;\n    if(phase==='execute'&&/evaluate-alu|memory-io|emit|page-fault/.test(frame.kind))score=4;\n    if(phase==='store'&&transfers.length)score=5;\n    if(frame.kind==='memory-write-ram')score=6;\n    if(!selected.has(phase)||score>selected.get(phase).score)selected.set(phase,{frame,score});\n  }\n  const highlights=phases.map(phase=>selected.get(phase)?.frame).filter(Boolean);\n  return highlights.length?highlights.sort((a,b)=>a.cycle-b.cycle):queue.slice(-1);\n}\n\nfunction paintWires(state, frames, speed){\n  const cpu=state.cpu;\n  const values={...cpu.registers,PC:cpu.pc,MAR:cpu.mar,MDR:cpu.mdr,\n    IR:cpu.ir.decoded?.mnemonic||cpu.ir.bytes.map(byte=>byte.toString(16).padStart(2,'0')).join(' '),\n    ALU:cpu.alu.result,MMU:state.mmu.fault?'Fallo de página':state.mmu.fifo.length+' marcos',\n    L1I:state.metrics.l1i.hits+' hits',L1D:state.metrics.l1d.hits+' hits',L2:state.metrics.l2.hits+' hits',\n    RAM:'256 B',SWAP:'512 B',KBD:state.io.keyboard.count+' bytes',LCD:'8 bytes'};\n  for(const [name,node] of Object.entries(flowNodes)){\n    node.lastElementChild.textContent=typeof values[name]==='number'?flowHex(values[name],['PC','MAR'].includes(name)?9:8):values[name]||'';\n  }\n  let queue=frames||[];\n  if(!queue.length&&state.lastEvent?.kind==='execution-control'&&flowEvents.length)return;\n  if(!queue.length&&state.lastEvent){\n    const e=state.lastEvent;\n    queue=[{...e,signals:Object.keys(e.signals).filter(name=>e.signals[name]),segments:e.segments.filter(bus=>bus.driver)}];\n  }\n  let phase=queue.some(frame=>frame.kind.startsWith('cpu-fetch'))?'fetch':cpu.control.machine.phase;\n  queue=queue.map(frame=>{\n    phase=flowPhase(frame.kind)||phase;\n    return {...frame,cpuPhase:phase};\n  });\n  const cursor={'cpu.pc':cpu.pc,'cpu.mar':cpu.mar,'cpu.mdr':cpu.mdr,'cpu.alu.a':cpu.alu.a,\n    'cpu.alu.b':cpu.alu.b,'cpu.alu.result':cpu.alu.result,'cpu.alu.operation':cpu.alu.operation};\n  for(const [name,value] of Object.entries(cpu.registers))cursor['cpu.registers.'+name]=value;\n  for(const frame of queue.slice().reverse()){\n    frame.registers={PC:cursor['cpu.pc'],MAR:cursor['cpu.mar'],MDR:cursor['cpu.mdr'],ALU:cursor['cpu.alu.result']};\n    for(const name of Object.keys(cpu.registers))frame.registers[name]=cursor['cpu.registers.'+name];\n    frame.alu={a:cursor['cpu.alu.a'],b:cursor['cpu.alu.b'],result:cursor['cpu.alu.result'],operation:cursor['cpu.alu.operation']};\n    for(const change of frame.values||[])cursor[change.path]=change.before;\n  }\n  flowEvents=queue.filter(frame=>frame.kind!=='program-load');\n  const picker=document.getElementById('flowEvents');\n  picker.replaceChildren();\n  for(const [index,frame] of flowEvents.entries()){\n    const event=document.createElement('option');\n    const buses=frame.segments.filter(bus=>bus.driver!=='UC'&&bus.receivers.length);\n    event.value=String(index);\n    event.textContent=(index+1)+'/'+flowEvents.length+' · '+(buses.length?\n      buses.map(bus=>bus.driver+' → '+bus.receivers.join(', ')).join(' · '):frame.instruction?.mnemonic||frame.kind);\n    picker.append(event);\n  }\n  picker.disabled=!flowEvents.length;\n  visiblePhases=speed==='instruction'?instructionHighlights(flowEvents):flowEvents;\n  for(const button of document.querySelectorAll('[data-phase]')){\n    button.disabled=!visiblePhases.some(frame=>frame.cpuPhase===button.dataset.phase);\n  }\n  // Keep the result on screen. The phase buttons review events without advancing the CPU.\n  const primary=visiblePhases.slice().reverse().find(frame=>\n    frame.segments.some(bus=>bus.driver!=='UC'&&bus.receivers.length));\n  if(flowEvents.length)selectFlow(flowEvents.indexOf(primary||visiblePhases.at(-1)));\n  else{\n    flowIndex=-1;\n    document.getElementById('flowPrev').disabled=true;\n    document.getElementById('flowNext').disabled=true;\n    const placeholder=document.createElement('option');\n    placeholder.textContent='Ejecuta una instrucción para ver su recorrido';\n    picker.append(placeholder);\n    flowDraw(null);\n  }\n}\n\n// Client recovery never resets or reloads the simulated machine.\nlet record=null,running=false,continuous=false,pendingAction=null,catalog=[],editingId=null,deleteId=null;\nlet instructionFrames=[], instructionBefore=null, keyboardPending=null, resumeAfterKeyboard=false;\nlet listedProgram=null, listedEpoch=null, listingRows=new Map(), lastAddress=null;\nlet p2Flight=null,p2Ticket=0,p2RunTimer=null,p2LastReply=Date.now(),p2Problem='',p2Waiting=false,p2CatalogReady=false;\nfunction p2StopTimer(){clearTimeout(p2RunTimer);p2RunTimer=null;}\nfunction p2Label(){\n  const s=record&&record.state, age=Math.floor((Date.now()-p2LastReply)/1000);\n  let title='CONECTANDO',kind='waiting';\n  if(p2Problem){title='REQUIERE ATENCIÓN';kind='error';}\n  else if(s&&s.execution.mode==='halted'){title='FINALIZADO';kind='done';}\n  else if(s&&s.execution.mode==='error'){title='ERROR';kind='error';}\n  else if(pendingAction==='pause'){title='PAUSANDO';kind='working';}\n  else if(p2Waiting){title='ESPERANDO TECLADO';}\n  else if(p2Flight){title=Date.now()-p2Flight.started>15000?'ESPERANDO RESPUESTA':'TRABAJANDO';kind='working';}\n  else if(running){title='TRABAJANDO';kind='working';}\n  else if(s){title=s.execution.mode==='running'?'LISTO PARA CONTINUAR':'EN PAUSA';kind='paused';}\n  const status=document.getElementById('status');status.textContent=title;status.dataset.kind=kind;\n  document.getElementById('health').textContent=p2Waiting?'La instrucción IN necesita caracteres. Escríbelos en Teclado.':\n    s?'Ciclo '+s.clock.cycle+(p2Flight?' · '+age+' s desde la última respuesta':''):\n    'Consultando el estado guardado…';\n  document.getElementById('error').textContent=p2Problem;\n  document.getElementById('recover').disabled=!!p2Flight;\n  document.getElementById('nextInstruction').disabled=!s||!!p2Flight||running||p2Waiting||\n    s.execution.mode==='halted'||!s.program.starts.length;\n  const toggle=document.getElementById('runToggle');\n  toggle.textContent=continuous||resumeAfterKeyboard?'Pausar':'Continuo';\n  toggle.disabled=!(continuous||resumeAfterKeyboard)&&(!s||!!p2Flight||p2Waiting||s.execution.mode==='halted'||!s.program.starts.length);\n  document.getElementById('sendKeyboard').disabled=!s||!!keyboardPending||s.io.keyboard.count===8;\n  document.getElementById('loadProgram').disabled=!!p2Flight||!catalog.length;\n  document.getElementById('loadArithmetic').disabled=!s||!!p2Flight;\n  document.getElementById('restartProgram').disabled=!s||!s.program.starts.length||pendingAction==='restart';\n}\nfunction p2Call(method,args,onSuccess,replay){\n  if(p2Flight)return false;\n  p2Problem='';const ticket=++p2Ticket;\n  const flight=p2Flight={ticket,started:Date.now(),attempt:0,timer:null};\n  function fail(message){\n    if(!p2Flight||p2Flight.ticket!==ticket)return;\n    clearTimeout(flight.timer);p2Flight=null;running=false;continuous=false;resumeAfterKeyboard=false;\n    if(keyboardPending){keyboardPending=null;keyboardNote('Entrada aún en el campo. Vuelve a pulsar Enviar.');}\n    pendingAction=null;p2StopTimer();\n    p2Problem=message+' El estado se conserva. Pulsa «Recuperar estado».';\n    p2Label();\n  }\n  function attempt(){\n    if(!p2Flight||p2Flight.ticket!==ticket)return;\n    const attemptId=++flight.attempt;\n    clearTimeout(flight.timer);\n    flight.timer=setTimeout(()=>{\n      if(!p2Flight||p2Flight.ticket!==ticket||flight.attempt!==attemptId)return;\n      // Dispatch carries epoch/sequence/revision: replay the IDENTICAL request only.\n      if(replay&&flight.attempt<2){attempt();return;}\n      fail('La hoja no respondió a tiempo.');\n    },45000);\n    const runner=google.script.run.withSuccessHandler(result=>{\n      if(!p2Flight||p2Flight.ticket!==ticket)return;\n      clearTimeout(flight.timer);p2Flight=null;p2LastReply=Date.now();\n      onSuccess(result);\n      if(keyboardPending&&!p2Flight)sendKeyboard();\n      p2Label();\n    }).withFailureHandler(e=>{\n      if(!p2Flight||p2Flight.ticket!==ticket||flight.attempt!==attemptId)return;\n      const message=e&&e.message?e.message:String(e);\n      if(replay&&flight.attempt<2&&/BUSY|timeout|timed out|temporar|internal error/i.test(message)){\n        clearTimeout(flight.timer);flight.timer=setTimeout(attempt,1500);return;\n      }\n      fail(message);\n    });\n    runner[method](...args);\n  }\n  attempt();p2Label();return true;\n}\nfunction error(e){\n  p2Problem=e&&e.message?e.message:String(e);running=false;p2StopTimer();p2Label();\n}\nfunction instructionAddress(cpu){\n  const machine=cpu.control.machine;\n  return machine.phase==='fetch'&&machine.stage==='address'&&!cpu.ir.loadedBytes?cpu.pc:machine.instructionStart;\n}\nfunction showProgram(state,epoch){\n  const program=state.program, list=document.getElementById('programListing');\n  if(listedProgram!==program.source||listedEpoch!==epoch){\n    listedProgram=program.source;\n    listedEpoch=epoch;\n    listingRows=new Map();\n    list.replaceChildren();\n    const source=program.source.split(/\\r?\\n/);\n    for(const entry of program.sourceMap){\n      const row=document.createElement('li'), line=document.createElement('span'),\n        address=document.createElement('span'), code=document.createElement('code');\n      line.textContent=entry.line;\n      address.textContent=flowHex(entry.address,9);\n      code.textContent=source[entry.line-1]||'';\n      row.append(line,address,code);\n      list.append(row);\n      listingRows.set(entry.address,row);\n    }\n  }\n  const next=state.execution.mode==='halted'?null:instructionAddress(state.cpu);\n  for(const [address,row] of listingRows){\n    row.classList.toggle('current',address===next);\n    row.classList.toggle('last',address===lastAddress);\n    if(address===next)row.setAttribute('aria-current','step');\n    else row.removeAttribute('aria-current');\n  }\n  const row=listingRows.get(next??lastAddress);\n  if(row){\n    const bounds=list.getBoundingClientRect(), target=row.getBoundingClientRect();\n    if(target.top<bounds.top||target.bottom>bounds.bottom)list.scrollTop+=target.top-bounds.top-list.clientHeight/3;\n  }\n}\nfunction showRamWrite(state){\n  const summary=document.getElementById('ramWrite'), write=state.execution.lastRamWrite;\n  if(!write){summary.textContent='RAM · sin escrituras en esta ejecución';return;}\n  const page=state.mmu.pages[Math.floor(write.va/32)];\n  const pa=page.present?page.pfn*32+write.va%32:null;\n  const location=pa===null?'página en Swap':\n    'PA '+flowHex(pa,8)+' · celda RAM!'+String.fromCharCode(66+pa%16)+(2+Math.floor(pa/16));\n  summary.textContent='RAM · STORE de '+write.value+' ('+flowHex(write.value,8)+') · VA '+write.va+' · '+location;\n}\nfunction show(r, action){\n  if(!r||!r.state){error('No se recibió un estado válido.');return;}\n  if(!record||record.epoch!==r.epoch){\n    instructionFrames=[];\n    instructionBefore=null;\n    lastAddress=null;\n    document.getElementById('instructionStatus').textContent=r.state.program.starts.length?'Programa cargado':'Carga un programa para comenzar';\n    document.getElementById('instructionResult').textContent='';\n  }\n  record=r;p2LastReply=Date.now();feedback('');\n  const s=r.state;\n  showRamWrite(s);\n  p2Waiting=!!(s.execution.pendingRequest&&s.execution.pendingRequest.stage==='io'&&\n    s.execution.pendingRequest.consume&&s.io.keyboard.count===0);\n  const stopped=['halted','error'].includes(s.execution.mode)||p2Waiting;\n  if(action==='instruction'){\n    instructionFrames.push(...(r.flow||[]));\n    if(r.instructionComplete||stopped||pendingAction){\n      const decoded=instructionFrames.find(frame=>frame.instruction)?.instruction||s.cpu.ir.decoded;\n      const count=s.cpu.control.machine.sequence+(s.execution.mode==='halted'?1:0);\n      const start=instructionBefore?.address;\n      if(r.instructionComplete)lastAddress=start;\n      const sourceLine=s.program.sourceMap.find(row=>row.address===start)?.line;\n      const source=sourceLine?s.program.source.split(/\\r?\\n/)[sourceLine-1].trim():'';\n      const previous=instructionBefore?.registers||{};\n      const changes=Object.keys(s.cpu.registers).filter(name=>previous[name]!==undefined&&previous[name]!==s.cpu.registers[name])\n        .map(name=>name+': '+previous[name]+' → '+s.cpu.registers[name]);\n      document.getElementById('instructionStatus').textContent=(r.instructionComplete?count+'. ':'')+(source||decoded?.mnemonic||'Instrucción en curso');\n      document.getElementById('instructionResult').textContent=p2Waiting?'IN en espera. Envía caracteres para continuar.':\n        [changes.join(' · '),s.execution.mode==='halted'?'Programa finalizado':'Siguiente PC: '+flowHex(s.cpu.pc,9)].filter(Boolean).join(' · ');\n      paintWires(s,instructionFrames,action);\n      if(r.instructionComplete||s.execution.mode==='error'){\n        instructionFrames=[];\n        instructionBefore=null;\n      }\n    }\n  }else if(action!=='pause'&&action!=='type'){\n    paintWires(s,r.flow,action);\n  }\n  showProgram(s,r.epoch);\n  document.getElementById('lcd').textContent=s.ram.bytes.slice(s.io.lcd.basePa,s.io.lcd.basePa+8)\n    .map(b=>b>=32&&b<=126?String.fromCharCode(b):' ').join('');\n  document.getElementById('details').textContent=JSON.stringify(s.cpu.registers)+'\\n'+s.clock.phase+\n    '\\nFIFO: '+s.mmu.fifo.join(',')+(s.mmu.fault?'\\nPAGE FAULT: '+JSON.stringify(s.mmu.fault):'');\n  const keyboard=s.io.keyboard;\n  const queued=Array.from({length:keyboard.count},(_,i)=>\n    String.fromCharCode(s.ram.bytes[keyboard.basePa+(keyboard.head+i)%keyboard.capacity])).join('');\n  document.getElementById('keyboardQueue').textContent='Cola '+keyboard.count+'/8'+\n    (queued?' · '+JSON.stringify(queued):' · vacía');\n  document.getElementById('kbd').maxLength=Math.max(0,keyboard.capacity-keyboard.count);\n  if(stopped){resumeAfterKeyboard=p2Waiting&&continuous;running=false;continuous=false;}\n  p2StopTimer();\n  if(pendingAction){\n    const action=pendingAction;pendingAction=null;\n    if(action==='restart')reset();\n    else if(action==='reset'||action==='pause'&&s.execution.mode==='running')dispatch(action);\n    else if(action!=='pause')dispatch(action);\n  }else if(running){\n    if(r.instructionComplete&&!continuous)running=false;\n    else {\n      const delay=r.instructionComplete?Number(document.getElementById('pace').value):0;\n      p2RunTimer=setTimeout(()=>{if(running&&!p2Flight)dispatch('instruction');},delay);\n    }\n  }\n  p2Label();p2EnsureCatalog();\n}\nfunction dispatch(action){\n  if(p2Flight||!record)return;\n  if(['step','instruction','pause'].includes(action)&&['halted','error'].includes(record.state.execution.mode))return;\n  if(['step','instruction'].includes(action)&&p2Waiting){feedback('Envía texto al teclado para continuar.');return;}\n  if((action==='step'||action==='instruction')&&record.state.execution.mode==='running'){\n    pendingAction=action;running=false;dispatch('pause');return;\n  }\n  if(action==='step'){running=false;continuous=false;p2StopTimer();}\n  if(action==='instruction'){\n    running=true;\n    const cpu=record.state.cpu;\n    if(!instructionBefore)instructionBefore={address:instructionAddress(cpu),registers:cpu.registers};\n  }\n  if(['step','run','fast','instruction'].includes(action)&&!record.state.program.starts.length){\n    running=false;feedback('Carga un programa antes de ejecutar.');p2Label();return;\n  }\n  const request={action,epoch:record.epoch,sequence:record.sequence+1,expectedRevision:record.state.revision};\n  p2Call('P2_Dispatch',[request],r=>show(r,action),true);\n}\nfunction startInstruction(){\n  if(running||p2Flight)return;\n  continuous=false;\n  dispatch('instruction');\n}\nfunction toggleRun(){\n  if(continuous||resumeAfterKeyboard){pause();return;}\n  if(p2Flight||!record||running)return;\n  continuous=true;dispatch('instruction');\n}\nfunction pause(){\n  running=false;continuous=false;resumeAfterKeyboard=false;p2StopTimer();\n  if(p2Flight){pendingAction='pause';p2Label();return;}\n  if(record?.state.execution.mode==='running')dispatch('pause');\n  p2Label();\n}\nfunction reset(){\n  if(!record?.state.program.starts.length)return;\n  running=false;continuous=false;resumeAfterKeyboard=false;keyboardPending=null;p2StopTimer();\n  if(p2Flight){pendingAction='restart';p2Label();return;}\n  change('restart',{},()=>{\n    document.getElementById('kbd').value='';\n    keyboardNote('');\n    feedback('Programa reiniciado. Ciclo 0.');\n  });\n}\nfunction recoverState(){\n  if(p2Flight)return;\n  running=false;continuous=false;resumeAfterKeyboard=false;p2Waiting=false;p2CatalogReady=false;pendingAction=null;p2StopTimer();\n  p2Call('P2_Read',[],r=>{\n    if(r.state.execution.mode==='running')pendingAction='pause';show(r);\n  },true);\n}\nfunction change(action,payload,onSuccess){\n  if(p2Flight||!record)return;\n  running=false;continuous=false;p2StopTimer();\n  payload.expectedRevision=record.state.revision;\n  p2Call('P2_Change',[action,payload],r=>{show(r);if(onSuccess)onSuccess();},false);\n}\nfunction loadDemo(){\n  if(p2Flight||!record)return;\n  if(!document.getElementById('demo').value){feedback('Selecciona un programa.');return;}\n  running=false;continuous=false;resumeAfterKeyboard=false;p2StopTimer();pendingAction=null;\n  p2Call('P2_LoadDemo',[document.getElementById('demo').value,record.state.revision],r=>{\n    const item=catalog.find(entry=>entry.id===document.getElementById('demo').value);\n    editingId=item?.editable?item.id:null;\n    document.getElementById('programName').value=item?.editable?item.name:'';\n    document.getElementById('source').value=r.state.program.source;\n    catalogSelection();\n    show(r);\n  },false);\n}\nfunction loadEditor(message,onLoaded){\n  if(p2Flight||!record)return;\n  running=false;continuous=false;resumeAfterKeyboard=false;p2StopTimer();pendingAction=null;\n  p2Call('P2_LoadEditor',[record.state.revision,editorSource()],r=>{\n    show(r);\n    if(message)feedback(message);\n    if(onLoaded)onLoaded();\n  },false);\n}\nfunction editorSource(){return document.getElementById('source').value;}\nfunction selectProgram(){\n  if(p2Flight||running)return;\n  const item=catalog.find(entry=>entry.id===document.getElementById('demo').value);\n  if(!item)return;\n  p2Call('P2_GetProgram',[item.id],source=>{\n    editingId=item.editable?item.id:null;\n    document.getElementById('programName').value=item.editable?item.name:'';\n    catalogSelection();\n    document.getElementById('source').value=source;\n    feedback('Programa abierto en el editor.');\n  },false);\n}\nfunction newProgram(){\n  if(p2Flight||!record)return;\n  editingId=null;\n  const name=document.getElementById('programName');\n  name.value='';name.focus();\n  catalogSelection();\n  document.getElementById('source').value='';\n  feedback('Escribe el código y pulsa Guardar nuevo.');\n}\nfunction prepareArithmetic(){\n  if(p2Flight||!record)return;\n  const a=document.getElementById('operandA').valueAsNumber;\n  const b=document.getElementById('operandB').valueAsNumber;\n  const info=document.getElementById('arithmeticInfo');\n  if(![a,b].every(value=>Number.isInteger(value)&&value>=0&&value<=255)){\n    info.textContent='Escribe dos enteros entre 0 y 255.';return;\n  }\n  const op=document.getElementById('arithmeticOperation').value;\n  const symbol={add:'+',sub:'−',mul:'×'}[op];\n  const name={add:'Suma',sub:'Resta',mul:'Multiplicación'}[op];\n  const raw=op==='add'?a+b:op==='sub'?a-b:a*b;\n  const expected=((raw%256)+256)%256;\n  const source=op==='mul'\n    ? ['MOV AX, 0','MOV BX, '+a,'MOV CX, '+b,'CMP CX, 0','JZ done',\n       'loop: ADD AX, BX','DEC CX','JNZ loop','done: STORE [300], AX','HALT']\n    : ['MOV AX, '+a,'MOV BX, '+b,(op==='add'?'ADD':'SUB')+' AX, BX','STORE [300], AX','HALT'];\n  editingId=null;\n  catalogSelection();\n  const expression=a+' '+symbol+' '+b;\n  document.getElementById('programName').value=name+' '+expression;\n  document.getElementById('source').value=source.join('\\n');\n  info.textContent='Cargando '+expression+'…';\n  const result=expression+' = '+raw+' · AX esperado: '+expected+(raw!==expected?' (8 bits)':'');\n  loadEditor('',()=>{info.textContent=result+(op==='mul'?' · Se ejecuta con sumas repetidas.':'')+' Pulsa Siguiente instrucción.';});\n}\nfunction saveEditor(update){\n  if(p2Flight||running||update&&!editingId)return;\n  p2Call('P2_SaveEditor',[document.getElementById('programName').value,update?editingId:null,editorSource()],id=>{\n    editingId=id;\n    feedback('Guardado en el catálogo.');\n    refreshCatalog(id);\n  },false);\n}\nfunction catalogSelection(){\n  const selected=document.getElementById('demo').value;\n  document.getElementById('updateProgram').disabled=!editingId||editingId!==selected;\n  document.getElementById('deleteProgram').disabled=!catalog.some(entry=>entry.id===selected&&entry.editable);\n  deleteId=null;\n  document.getElementById('deleteConfirm').hidden=true;\n}\nfunction deleteProgram(){\n  if(p2Flight||running||document.getElementById('deleteProgram').disabled)return;\n  deleteId=document.getElementById('demo').value;\n  document.getElementById('deleteConfirm').hidden=false;\n}\nfunction confirmDelete(){\n  if(p2Flight||running||!deleteId)return;\n  const id=deleteId;\n  p2Call('P2_DeleteProgram',[id],()=>{\n    if(editingId===id)editingId=null;\n    catalogSelection();\n    feedback('Programa eliminado del catálogo.');\n    refreshCatalog();\n  },false);\n}\nfunction feedback(message){document.getElementById('feedback').textContent=message;}\nfunction keyboardNote(message){document.getElementById('keyboardNote').textContent=message;}\nfunction typeText(){\n  const input=document.getElementById('kbd'), text=input.value;\n  if(!text){keyboardNote('Escribe los caracteres que quieres enviar.');return;}\n  if(!record||keyboardPending)return;\n  if(/[^\\x20-\\x7e]/.test(text)){keyboardNote('Usa letras sin tilde, números o símbolos ASCII.');return;}\n  keyboardPending=text;\n  if(p2Flight){keyboardNote('Se enviará después de la instrucción actual.');p2Label();return;}\n  sendKeyboard();\n}\nfunction sendKeyboard(){\n  const text=keyboardPending, input=document.getElementById('kbd');\n  if(!text||p2Flight||!record)return;\n  const keyboard=record.state.io.keyboard;\n  if(text.length>keyboard.capacity-keyboard.count){\n    keyboardPending=null;\n    keyboardNote('Solo caben '+(keyboard.capacity-keyboard.count)+' caracteres en la cola.');\n    return;\n  }\n  const wasWaiting=p2Waiting;\n  p2StopTimer();\n  p2Call('P2_Change',['type',{text,expectedRevision:record.state.revision}],r=>{\n    keyboardPending=null;\n    if(input.value===text)input.value='';\n    show(r,'type');\n    if(resumeAfterKeyboard){resumeAfterKeyboard=false;continuous=true;dispatch('instruction');}\n    else if(continuous){dispatch('instruction');}\n    keyboardNote(wasWaiting&&!continuous?'Entrada recibida. Avanza IN y luego OUT para verla en el LCD.':'Entrada recibida.');\n  },false);\n}\nfunction editRam(){\n  const pa=document.getElementById('pa').valueAsNumber,value=document.getElementById('byte').valueAsNumber;\n  if(!Number.isInteger(pa)||!Number.isInteger(value)){feedback('Escribe una dirección y un byte enteros.');return;}\n  change('editRam',{pa,value});\n}\nfunction editReference(){\n  const vpn=document.getElementById('vpn').valueAsNumber;\n  if(!record||!Number.isInteger(vpn)||vpn<0||vpn>15)return;\n  change('editPage',{vpn,referenced:!record.state.mmu.pages[vpn].referenced});\n}\nsetInterval(p2Label,1000);\nfunction p2EnsureCatalog(){if(!p2Flight&&!running&&!p2CatalogReady){p2CatalogReady=true;refreshCatalog();}}\nfunction refreshCatalog(selected){\n  if(p2Flight)return;\n  p2Call('P2_CatalogList',[],items=>{\n    catalog=items;\n    const list=document.getElementById('demo'),previous=selected||list.value;\n    list.replaceChildren();\n    for(const item of items){\n      const option=document.createElement('option');option.value=item.id;option.textContent=item.name;list.append(option);\n    }\n    if(items.some(item=>item.id===previous))list.value=previous;\n    catalogSelection();\n  },true);\n}\nrecoverState();\n\n</script>\n</body>\n</html>\n".replace("<!-- P2_SIGNAL_ORDER -->",function(){return "const flowSignalOrder = "+JSON.stringify(P2Machine.signals)+";";});}
 function onOpen(){P2_InstallMenu();}

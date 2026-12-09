@@ -10,14 +10,14 @@ CPU, buses, memory, caches, I/O and Sheets share one serializable state.
 A snapshot contains the complete committed state; animations consume events
 from that same state. Sheet cells are not a separate authoritative CPU.
 
-Required sizes from [ARQUITECTURA.md](../ARQUITECTURA.md) remain unchanged:
+Required sizes from the [architecture reference](ARCHITECTURE_ISA.md) remain unchanged:
 four 8-bit registers, 512 virtual addresses, 256-byte RAM, sixteen 32-byte
 pages, eight frames, 8-byte L1I/L1D, 32-byte L2, and two eight-byte keyboard
 and LCD reservations **within RAM**.
 
 Pending review; these are not claimed team agreements:
 
-- The #2 reference is integrated through PR #51: [ISA and memory map](../ISA_MAPA_MEMORIA.md).
+- The #2 reference is integrated through PR #51: [ISA and memory map](ARCHITECTURE_ISA.md).
   This contract adopts its widths, four-byte IR, I/O map and initial LCD contents.
 - Joseph (#3): cache write/allocation policies, complete signal vector and
   binary encoding, control-bus widths and access sequences.
@@ -191,10 +191,10 @@ operation, not a hidden reset side effect.
 
 ## Verification and completion
 
-[JSON examples](../examples/core/README.md) are
+[JSON examples](CONTRACT_EXAMPLES.md) are
 illustrative contract data, not evidence of a running CPU or working sheet.
 To close #1: verify examples, settle shared decisions, obtain actual reviews
 from Marcelo and Joseph, and merge into develop. Until review and integration
 are complete, the card must not be marked Done.
 
-[Evidence and verification steps](../evidence/P2-001.md).
+[Team verification](TEAM_AND_VERIFICATION.md).

@@ -86,9 +86,10 @@ var P2Machine = (function () {
     var sig=ctx.signals||signals({});if(!ctx.transferred)next.buses=buses();
     var word=0;SIGNALS.forEach(function(k,i){if(sig[k])word+=Math.pow(2,i);});
     ['internalControl','externalControl'].forEach(function(k){next.buses[k]={widthBits:40,domain:'control',level:'driven',value:word,drivers:['UC'],receivers:[]};});
-    next.revision=before.revision+1;next.clock={cycle:before.clock.cycle+1,microStep:before.clock.microStep+1,phase:ctx.kind};
+    next.revision=before.revision+1;
+    next.clock={cycle:ctx.resetClock?0:before.clock.cycle+1,microStep:ctx.resetClock?0:before.clock.microStep+1,phase:ctx.kind};
     next.cpu.control.phase=ctx.kind;next.cpu.control.microStep=next.clock.microStep;next.cpu.control.signals=sig;next.cpu.control.word=word;
-    next.metrics.committedMicroSteps=before.metrics.committedMicroSteps+1;
+    next.metrics.committedMicroSteps=ctx.resetClock?0:before.metrics.committedMicroSteps+1;
     var delta=[];changes(before,next,'',delta);
     var event={schemaVersion:1,id:before.lastEvent?before.lastEvent.id+1:1,requestId:id,
       revisionBefore:before.revision,revisionAfter:next.revision,cycle:next.clock.cycle,microStep:next.clock.microStep,
@@ -181,6 +182,8 @@ var P2Machine = (function () {
     if(m.stage==='write-l2'){var hit=UnifiedL2.lookup(s.caches.l2,m.pa);lookup(s,m,'l2',hit.status,ctx);m.slot=hit.status==='hit'?hit.index:null;m.stage='write-ram';return false;}
     if(m.stage==='write-ram'){
       tx(s,ctx,[port('MDR','externalData',['cpu','mdr'],8),port('RAM','externalData',['ram','bytes',m.pa],8)],{En_MDR:true,Ld_RAM:true,Write:true,Mem_W:true},m.pa);
+      ctx.bytes=[s.cpu.mdr];
+      s.execution.lastRamWrite={va:m.va,pa:m.pa,value:s.cpu.mdr};
       var pg=s.mmu.pages[m.translation.vpn];pg.dirty=true;pg.referenced=true;
       if(s.caches.l1i.valid&&s.caches.l1i.tag===Math.floor(m.pa/8))s.caches.l1i=InstructionCache.invalidate(s.caches.l1i);
       m.stage='write-copy-l1';return false;
@@ -256,12 +259,12 @@ var P2Machine = (function () {
       return commit(before,next,ctx,request.requestId);
     }catch(e){return {status:'rejected',requestId:request?request.requestId:null,error:{code:e.code||'INVALID_STATE',message:e.message,details:{}}};}
   }
-  function load(state,source,origin){
+  function load(state,source,origin,resetClock){
     var parsed=AsmParser.assemble(source,origin);if(!parsed.ok)return {status:'rejected',error:{code:'ASSEMBLY_ERROR',message:'Código inválido',details:parsed.errors}};
     if(!parsed.instructions.length)return {status:'rejected',error:{code:'EMPTY_PROGRAM',message:'Programa vacío'}};
     var next=create(state.profile),image=Array(512).fill(0);parsed.bytes.forEach(function(b,i){image[parsed.origin+i]=b;});next.swap=swapCreate(image);
     next.cpu.pc=parsed.origin;next.program={source:source,origin:parsed.origin,starts:parsed.instructions.map(function(i){return i.address;}),sourceMap:parsed.instructions.map(function(i){return {line:i.line,address:i.address,bytes:i.bytes.slice()};})};
-    var ctx={kind:'program-load'};return commit(state,next,ctx,'load-'+state.revision);
+    var ctx={kind:'program-load',resetClock:resetClock===true};return commit(state,next,ctx,'load-'+state.revision);
   }
   function type(state,text){
     try{check(state);if(typeof text!=='string'||!text.length||text.length+state.io.keyboard.count>8)fail('KBD_FULL');

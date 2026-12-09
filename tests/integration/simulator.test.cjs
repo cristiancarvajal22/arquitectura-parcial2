@@ -2,7 +2,7 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 function context(){const c=vm.createContext({});
  const walk=p=>fs.readdirSync(p,{withFileTypes:true}).flatMap(e=>e.isDirectory()?walk(path.join(p,e.name)):[path.join(p,e.name)]);
- for(const f of walk('src').filter(f=>f.endsWith('.js')))vm.runInContext(fs.readFileSync(f,'utf8'),c,{filename:f});
+ for(const f of walk('src').filter(f=>f.endsWith('.js')&&!['cpu-controls.js','cpu-flow.js'].includes(path.basename(f))))vm.runInContext(fs.readFileSync(f,'utf8'),c,{filename:f});
  vm.runInContext('var simulator=Simulator('+fs.readFileSync('docs/examples/core/reset.snapshot.json','utf8')+');',c);
  return c;}
 const copy=x=>JSON.parse(JSON.stringify(x));

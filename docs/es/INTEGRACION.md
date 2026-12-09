@@ -1,5 +1,11 @@
 # Integración de las tareas de Marcelo
 
+Para la defensa, **Siguiente instrucción** avanza hasta el límite de instrucción,
+HALT o la espera del teclado. El modo continuo repite ese avance con una pausa
+configurable.
+La [CPU visual](MANUAL.md) anima emisores, receptores y valores a partir
+de cada evento confirmado por el motor.
+
 El coordinador está en `src/core/machine.js`. Consume los módulos de CPU/ALU, buses, RAM, FIFO, teclado, ensamblador, L1I, L2 y Swap del equipo; sus commits originales se preservan como ancestros de esta rama.
 
 ## Recorrido

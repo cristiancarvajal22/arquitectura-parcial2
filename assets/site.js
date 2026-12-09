@@ -18,12 +18,12 @@
       const article=node('article','video-card'),thumb=node('div','video-thumb'),body=node('div','video-info');
       const label=node('span','badge',t[video.kind]);thumb.append(label,node('span','big-number',String(video.pair).padStart(2,'0')));
       body.append(node('small','',`${t.pair} ${video.pair} · ${video.owner}`),node('h3','',t.topics[video.pair-1]),node('p','',t[video.kind]));
-      const url=safeUrl(video.url),complete=url&&video.ccEs&&video.ccEn;
-      if(complete){const id=youtubeId(url);if(id){const iframe=document.createElement('iframe');iframe.src=`https://www.youtube-nocookie.com/embed/${id}`;iframe.title=`${t[video.kind]} · ${t.topics[video.pair-1]}`;iframe.loading='lazy';iframe.allow='accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share';iframe.allowFullscreen=true;thumb.replaceChildren(iframe);}const link=node('a','',t.videoWatch);link.href=url.href;link.target='_blank';link.rel='noopener noreferrer';body.append(link);}
+      const url=safeUrl(video.url),captionsReady=video.ccEs&&video.ccEn;
+      if(url){const id=youtubeId(url);if(id){const iframe=document.createElement('iframe');iframe.src=`https://www.youtube-nocookie.com/embed/${id}`;iframe.title=`${t[video.kind]} · ${t.topics[video.pair-1]}`;iframe.loading='lazy';iframe.allow='accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share';iframe.allowFullscreen=true;thumb.replaceChildren(iframe);}const link=node('a','',t.videoWatch);link.href=url.href;link.target='_blank';link.rel='noopener noreferrer';body.append(link);if(!captionsReady)body.append(node('span','pending',t.captionsPending));}
       else body.append(node('span','pending',url?t.captionsPending:t.videoPending));
       article.append(thumb,body);grid.append(article);
     }
-    const published=videos.filter(v=>safeUrl(v.url)&&v.ccEs&&v.ccEn).length;
+    const published=videos.filter(v=>safeUrl(v.url)).length;
     document.getElementById('videoCount').textContent=`${published} ${t.of} ${videos.length} ${t.published}`;
   }
   function render(){

@@ -33,8 +33,9 @@ test('portal exposes all eight theory/practice pairs with real owner distributio
   assert.equal(new Set(p.videos.map(v=>`${v.pair}/${v.kind}`)).size,16);
   assert.deepEqual(Object.fromEntries(['Joseph','Cristian','Marcelo'].map(name=>[name,p.videos.filter(v=>v.owner===name).length])),{Joseph:5,Cristian:5,Marcelo:6});
   assert.equal(p.grid.children.length,16);
-  assert.match(p.count.textContent,/0 de 16 publicados/);
-  assert.equal(p.grid.find('iframe').length,0);
+  assert.match(p.count.textContent,/5 de 16 publicados/);
+  assert.equal(p.grid.find('iframe').length,5);
+  assert.equal(p.videos.filter(v=>v.owner==='Joseph'&&v.url&&v.ccEs===false&&v.ccEn===false).length,5);
 });
 
 test('switching language and filtering updates the gallery and documentation links',()=>{
@@ -49,16 +50,18 @@ test('switching language and filtering updates the gallery and documentation lin
   assert.match(p.isa.href,/\/docs\/es\/ISA.md$/);
 });
 
-test('only HTTPS videos with both caption tracks become playable',()=>{
+test('HTTPS videos remain playable while pending captions are labelled honestly',()=>{
   const p=portal();
   p.videos[0].url='https://www.youtube.com/watch?v=abcdefghijk';p.videos[0].ccEs=true;
-  p.all.click();assert.equal(p.grid.find('iframe').length,0);
+  p.all.click();assert.equal(p.grid.find('iframe').length,6);
+  assert.match(p.grid.children[0].find('span').at(-1).textContent,/Subtítulos ES\/EN pendientes/);
   p.videos[0].ccEn=true;p.all.click();
-  assert.equal(p.grid.find('iframe').length,1);
+  assert.equal(p.grid.find('iframe').length,6);
   assert.match(p.grid.find('iframe')[0].src,/youtube-nocookie\.com\/embed\/abcdefghijk/);
-  assert.match(p.count.textContent,/1 de 16 publicados/);
+  assert.match(p.count.textContent,/6 de 16 publicados/);
+  assert.equal(p.grid.children[0].find('span').some(el=>el.textContent==='Subtítulos ES/EN pendientes'),false);
   p.videos[0].url='javascript:alert(1)';p.all.click();
-  assert.equal(p.grid.find('iframe').length,0);
+  assert.equal(p.grid.find('iframe').length,5);
 });
 
 test('page uses the supplied logo and accessible navigation landmarks',()=>{

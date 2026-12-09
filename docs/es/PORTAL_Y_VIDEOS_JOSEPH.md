@@ -12,7 +12,15 @@ Los enlaces del portal apuntan al repositorio, el tablero, la hoja, el mapa/ISA 
 
 - Las fotografías entregadas por Cristian, Marcelo y Joseph ya están en `assets/` y sustituyen las iniciales del portal. Las biografías ES/EN describen el reparto comunicado por el equipo; cada integrante puede revisar su texto antes de la entrega.
 - Enlace público verificado a las diapositivas; todavía no se muestra uno inexistente.
-- URL real de cada video y confirmación de **ambas** pistas CC. En `assets/videos.js`, añadir `url` HTTPS y cambiar `ccEs` y `ccEn` a `true` solo tras ver las dos pistas sincronizadas. El portal entonces embebe YouTube o enlaza el video. Una tarjeta pendiente no cuenta como entrega.
+- Joseph ya proporcionó las URL de sus cinco videos, registradas en `assets/videos.js`. El portal permite verlos y avisa que faltan las pistas CC ES/EN. Cambiar `ccEs` y `ccEn` a `true` solo tras revisar cada pista sincronizada; los otros once espacios siguen sin enlace.
+
+| Video de Joseph | Enlace |
+| --- | --- |
+| Par 2 · teoría | https://youtu.be/KYzllZ_gazw |
+| Par 2 · práctica | https://youtu.be/RJyXqL-5V2c |
+| Par 4 · teoría | https://youtu.be/-cy0m5Y3KRg |
+| Par 4 · práctica | https://youtu.be/IrBRo8nLFAA |
+| Par 7 · teoría | https://youtu.be/gHN2kqebdGA |
 
 ## Las cinco cápsulas asignadas a Joseph
 

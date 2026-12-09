@@ -4,7 +4,15 @@ Owner: Joseph Pérez. Portal files: `index.html`, `assets/site.css`, `assets/sit
 
 The static site uses relative assets so it can run under the repository's GitHub Pages path. Merge the feature PR into `develop`, integrate `develop` into `main`, then ask the repository owner to enable Pages from `main` at the repository root. Verify the public URL without signing in. The expected URL is `https://cristiancarvajal22.github.io/arquitectura-parcial2/`; it is not a confirmed deployment yet.
 
-The site switches its text and the architecture/manual documentation links between Spanish and English. The three supplied photographs replace the portrait initials, with short bilingual biographies based on the team's stated work split. Each member can review their wording before delivery. A verified public presentation URL is still pending. Do not represent an unpublished video as complete: set its HTTPS `url`, `ccEs` and `ccEn` in `assets/videos.js` only after checking both timed caption tracks. Published YouTube videos are embedded automatically.
+The site switches its text and the architecture/manual documentation links between Spanish and English. The three supplied photographs replace the portrait initials, with short bilingual biographies based on the team's stated work split. Each member can review their wording before delivery. A verified public presentation URL is still pending. Joseph's five supplied links are recorded in `assets/videos.js` and playable in the gallery. Their ES/EN captions are still processing: `ccEs` and `ccEn` remain `false` until each timed track has been checked. The other eleven video slots have no link yet.
+
+| Joseph's video | Link |
+| --- | --- |
+| Pair 2 · theory | https://youtu.be/KYzllZ_gazw |
+| Pair 2 · practice | https://youtu.be/RJyXqL-5V2c |
+| Pair 4 · theory | https://youtu.be/-cy0m5Y3KRg |
+| Pair 4 · practice | https://youtu.be/IrBRo8nLFAA |
+| Pair 7 · theory | https://youtu.be/gHN2kqebdGA |
 
 ## Joseph's five videos
 

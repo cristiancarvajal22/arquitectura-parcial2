@@ -10,7 +10,7 @@ Los enlaces del portal apuntan al repositorio, el tablero, la hoja, el mapa/ISA 
 
 ### Datos aún necesarios
 
-- Fotografías formales, biografías breves y aprobación de nombre/roles por cada compañero. Los círculos con iniciales son marcadores provisionales, no fotografías.
+- Las fotografías entregadas por Cristian, Marcelo y Joseph ya están en `assets/` y sustituyen las iniciales del portal. Las biografías ES/EN describen el reparto comunicado por el equipo; cada integrante puede revisar su texto antes de la entrega.
 - Enlace público verificado a las diapositivas; todavía no se muestra uno inexistente.
 - URL real de cada video y confirmación de **ambas** pistas CC. En `assets/videos.js`, añadir `url` HTTPS y cambiar `ccEs` y `ccEn` a `true` solo tras ver las dos pistas sincronizadas. El portal entonces embebe YouTube o enlaza el video. Una tarjeta pendiente no cuenta como entrega.
 
